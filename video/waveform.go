@@ -57,7 +57,7 @@ func loadWaveform(ctx context.Context, path string, dur time.Duration) ([]float3
 	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-v", "error",
 		"-i", path,
-		"-vn",
+		"-map", "0:a:0",
 		"-ac", "1",
 		"-ar", strconv.Itoa(waveformSampleRate),
 		"-f", "s16le",
