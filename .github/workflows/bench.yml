@@ -1,0 +1,48 @@
+name: bench
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install runtime dependencies
+        run: sudo apt-get update && sudo apt-get install -y chafa ffmpeg
+
+      # The checkout is the PR merged into the base tip, so base.sha isolates this PR's effect.
+      - name: Compare base and PR
+        env:
+          OUT: bench-out
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/bench-compare.sh "$BASE_SHA"
+
+      - name: Write job summary
+        run: |
+          {
+            echo '## Benchmarks: base vs PR'
+            echo 'Hosted runner, report only. `~` means no significant difference (p ≥ 0.05).'
+            echo '```'
+            cat bench-out/benchstat.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-out
+          path: bench-out/

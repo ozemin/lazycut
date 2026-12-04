@@ -54,3 +54,6 @@ lazycut
 # Export output directory (if used)
 output/
 exports/
+
+# Benchmark comparison output
+bench-out/
