@@ -237,3 +237,22 @@ func TestPausedSeekDoesNotBlock(t *testing.T) {
 		t.Fatal("frame never updated after Seek")
 	}
 }
+
+func TestCloseStopsFrameRender(t *testing.T) {
+	p := newTestPlayer(t, synthVideo)
+	p.SetSize(120, 30)
+	if waitFrameChange(p, "", 5*time.Second) == "" {
+		t.Fatal("no initial frame rendered")
+	}
+	base := runtime.NumGoroutine()
+
+	p.Seek(17 * time.Second)
+	p.Close()
+
+	if procs := append(childProcs(t, "ffmpeg"), childProcs(t, "chafa")...); len(procs) > 0 {
+		t.Errorf("render processes still running after Close: %v", procs)
+	}
+	if n := runtime.NumGoroutine(); n > base {
+		t.Errorf("goroutines still running after Close: %d > %d", n, base)
+	}
+}

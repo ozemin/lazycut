@@ -2,6 +2,7 @@ package video
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/draw"
 	"image/png"
@@ -67,7 +68,7 @@ func TestParseChafaVersion(t *testing.T) {
 }
 
 func TestRenderChafaRejectsSizeMismatch(t *testing.T) {
-	if _, err := renderChafa(testPixels(8, 4), 8, 8, 20, 10); err == nil {
+	if _, err := renderChafa(context.Background(), testPixels(8, 4), 8, 8, 20, 10); err == nil {
 		t.Error("expected error for mismatched pixel buffer")
 	}
 }
@@ -77,7 +78,7 @@ func TestRenderChafaRendersFrame(t *testing.T) {
 		t.Skip("chafa not installed")
 	}
 
-	out, err := renderChafa(testPixels(64, 32), 64, 32, 20, 10)
+	out, err := renderChafa(context.Background(), testPixels(64, 32), 64, 32, 20, 10)
 	if err != nil {
 		t.Fatalf("renderChafa: %v", err)
 	}

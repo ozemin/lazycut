@@ -111,8 +111,12 @@ type Player struct {
 	session       *session
 	frameInterval time.Duration
 
+	// Scoped to the Player's lifetime, not to any caller: Close cancels it.
+	ctx             context.Context
+	cancel          context.CancelFunc
 	pendingFrame    *frameRequest
 	frameWorkerBusy bool
+	frameWorker     sync.WaitGroup
 
 	cache *FrameCache
 
@@ -154,7 +158,10 @@ func NewPlayer(path string, previewFPS int) (*Player, error) {
 		previewFPS = 24
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Player{
+		ctx:         ctx,
+		cancel:      cancel,
 		path:        path,
 		duration:    props.Duration,
 		position:    0,
@@ -316,6 +323,8 @@ func (p *Player) CurrentFrame() string {
 }
 
 func (p *Player) Close() {
+	// Cancel before Pause, or Pause would queue a still frame nobody will see.
+	p.cancel()
 	p.Pause()
 	p.mu.Lock()
 	s := p.session
@@ -329,6 +338,7 @@ func (p *Player) Close() {
 		cancelWaveform()
 	}
 	p.audioPlayer.Stop()
+	p.frameWorker.Wait()
 }
 
 func (p *Player) ToggleMute() {
@@ -417,7 +427,7 @@ func (p *Player) renderLoop(s *session) {
 		failures = 0
 
 		pixW, pixH := currentStream.PixelDimensions()
-		frame, err := p.renderFrameFromPixels(frameBytes, pixW, pixH, width, height)
+		frame, err := p.renderFrameFromPixels(s.ctx, frameBytes, pixW, pixH, width, height)
 		if err != nil {
 			renderPos += frameInterval
 			continue
@@ -520,38 +530,42 @@ func (p *Player) displayLoop(s *session) {
 // renders at a time; requests that arrive meanwhile collapse into the latest.
 func (p *Player) requestFrame(position time.Duration, width, height int) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ctx.Err() != nil {
+		return
+	}
 	p.pendingFrame = &frameRequest{pos: position, width: width, height: height}
-	busy := p.frameWorkerBusy
-	p.frameWorkerBusy = true
-	p.mu.Unlock()
-
-	if !busy {
-		go p.frameWorker()
+	if !p.frameWorkerBusy {
+		p.frameWorkerBusy = true
+		// Add under mu after the ctx check, so Close's Wait cannot miss a worker.
+		p.frameWorker.Add(1)
+		go p.renderPendingFrames()
 	}
 }
 
-func (p *Player) frameWorker() {
+func (p *Player) renderPendingFrames() {
+	defer p.frameWorker.Done()
 	for {
 		p.mu.Lock()
 		req := p.pendingFrame
 		p.pendingFrame = nil
-		if req == nil {
+		if req == nil || p.ctx.Err() != nil {
 			p.frameWorkerBusy = false
 			p.mu.Unlock()
 			return
 		}
 		p.mu.Unlock()
 
-		p.renderFrameCached(req.pos, req.width, req.height)
+		p.renderFrameCached(p.ctx, req.pos, req.width, req.height)
 	}
 }
 
 // Playback owns currentFrame while playing, so a still that finishes after Play is dropped.
-func (p *Player) renderFrameCached(position time.Duration, width, height int) {
+func (p *Player) renderFrameCached(ctx context.Context, position time.Duration, width, height int) {
 	frame, ok := p.cache.Get(position, width, height)
 	if !ok {
 		var err error
-		frame, err = p.renderFrame(position, width, height)
+		frame, err = p.renderFrame(ctx, position, width, height)
 		if err != nil {
 			return
 		}
@@ -565,10 +579,10 @@ func (p *Player) renderFrameCached(position time.Duration, width, height int) {
 	p.mu.Unlock()
 }
 
-func (p *Player) renderFrame(position time.Duration, width, height int) (string, error) {
+func (p *Player) renderFrame(ctx context.Context, position time.Duration, width, height int) (string, error) {
 	pixW, pixH := computePixelDimensions(width, height, p.properties.Width, p.properties.Height)
 
-	ffmpegCmd := exec.Command("ffmpeg",
+	ffmpegCmd := exec.CommandContext(ctx, "ffmpeg",
 		"-ss", fmt.Sprintf("%.3f", position.Seconds()),
 		"-i", p.path,
 		"-vf", fmt.Sprintf("scale=%d:%d:flags=fast_bilinear", pixW, pixH),
@@ -585,9 +599,9 @@ func (p *Player) renderFrame(position time.Duration, width, height int) (string,
 		return "", err
 	}
 
-	return p.renderFrameFromPixels(pixelData.Bytes(), pixW, pixH, width, height)
+	return p.renderFrameFromPixels(ctx, pixelData.Bytes(), pixW, pixH, width, height)
 }
 
-func (p *Player) renderFrameFromPixels(pixels []byte, pixW, pixH, termW, termH int) (string, error) {
-	return renderChafa(pixels, pixW, pixH, termW, termH)
+func (p *Player) renderFrameFromPixels(ctx context.Context, pixels []byte, pixW, pixH, termW, termH int) (string, error) {
+	return renderChafa(ctx, pixels, pixW, pixH, termW, termH)
 }
