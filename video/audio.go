@@ -18,7 +18,6 @@ func NewAudioPlayer(filePath string, startTime time.Duration) *AudioPlayer {
 	return &AudioPlayer{
 		filePath:  filePath,
 		startTime: startTime,
-		muted:     false,
 	}
 }
 

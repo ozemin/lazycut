@@ -41,6 +41,11 @@ type ffprobeOutput struct {
 	} `json:"format"`
 }
 
+func parseSeconds(s string) time.Duration {
+	seconds, _ := strconv.ParseFloat(s, 64)
+	return time.Duration(seconds * float64(time.Second))
+}
+
 func GetVideoProperties(path string) (*VideoProperties, error) {
 	cmd := exec.Command("ffprobe",
 		"-v", "error",
@@ -80,15 +85,8 @@ func GetVideoProperties(path string) (*VideoProperties, error) {
 		}
 	}
 
-	if probe.Format.Duration != "" {
-		seconds, _ := strconv.ParseFloat(probe.Format.Duration, 64)
-		props.Duration = time.Duration(seconds * float64(time.Second))
-	}
-
-	if probe.Format.StartTime != "" {
-		seconds, _ := strconv.ParseFloat(probe.Format.StartTime, 64)
-		props.StartTime = time.Duration(seconds * float64(time.Second))
-	}
+	props.Duration = parseSeconds(probe.Format.Duration)
+	props.StartTime = parseSeconds(probe.Format.StartTime)
 
 	if probe.Format.Size != "" {
 		props.FileSize, _ = strconv.ParseInt(probe.Format.Size, 10, 64)

@@ -106,12 +106,10 @@ func TestAVSyncOffset(t *testing.T) {
 	longGOP := filepath.Join(dir, "longgop.mp4")
 	ts := filepath.Join(dir, "longgop.ts")
 	for _, args := range [][]string{
-		{"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
-			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "30",
-			"-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-c:a", "aac", "-shortest", longGOP},
-		{"-i", longGOP, "-c", "copy", "-f", "mpegts", ts},
+		synthArgs(250, longGOP),
+		{"-y", "-v", "error", "-i", longGOP, "-c", "copy", "-f", "mpegts", ts},
 	} {
-		if out, err := exec.Command("ffmpeg", append([]string{"-y", "-v", "error"}, args...)...).CombinedOutput(); err != nil {
+		if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 			t.Fatalf("ffmpeg: %v\n%s", err, out)
 		}
 	}
@@ -126,11 +124,8 @@ func TestAVSyncOffset(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			fifo := statsFFplay(t)
-			p, err := NewPlayer(c.path, 24)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(p.Close)
+			p := newTestPlayer(t, c.path)
+			p.ToggleMute()
 			p.SetSize(120, 30)
 			start := 5 * time.Second
 			p.Seek(start)
@@ -159,22 +154,20 @@ func TestAVSyncOffset(t *testing.T) {
 					break
 				}
 			}
-			var offsets []time.Duration
+			var sum time.Duration
+			n := 0
 			for _, s := range a {
 				v, ok := videoAt(video, s.at)
 				if !ok || s.at < firstFrame+500*time.Millisecond {
 					continue
 				}
-				offsets = append(offsets, s.pos-p.properties.StartTime-v)
+				sum += s.pos - p.properties.StartTime - v
+				n++
 			}
-			if len(offsets) == 0 {
+			if n == 0 {
 				t.Fatal("audio and picture never overlapped")
 			}
-			var sum time.Duration
-			for _, d := range offsets {
-				sum += d
-			}
-			mean := sum / time.Duration(len(offsets))
+			mean := sum / time.Duration(n)
 			t.Logf("audio starts at %v (wall %v), first frame at wall %v; audio ahead of picture by %v on average",
 				(a[0].pos - p.properties.StartTime).Round(time.Millisecond), a[0].at.Round(time.Millisecond),
 				firstFrame.Round(time.Millisecond), mean.Round(time.Millisecond))

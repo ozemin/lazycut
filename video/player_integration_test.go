@@ -36,13 +36,17 @@ func TestMain(m *testing.M) {
 			panic(fmt.Sprintf("ffmpeg %v: %v\n%s", args, err, out))
 		}
 	}
-	run("-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "30",
-		"-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", "-shortest", synthVideo)
+	run(synthArgs(30, synthVideo)...)
 	run("-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "10", "-c:a", "aac", synthAudio)
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+func synthArgs(gop int, out string) []string {
+	return []string{"-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "30",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", strconv.Itoa(gop), "-c:a", "aac", "-shortest", out}
 }
 
 func newTestPlayer(t *testing.T, path string) *Player {
