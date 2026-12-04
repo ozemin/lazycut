@@ -499,7 +499,6 @@ func (p *Player) displayLoop(s *session) {
 				p.mu.Lock()
 				ended := p.session == s && p.playing
 				if ended {
-					p.position = p.duration
 					p.playing = false
 				}
 				p.mu.Unlock()
@@ -515,10 +514,18 @@ func (p *Player) displayLoop(s *session) {
 
 		displayStart := time.Now()
 
+		// Cancelling does not stop a frame already taken from the channel; the
+		// check under mu is what keeps a retired run from moving the position.
 		p.mu.Lock()
-		p.currentFrame = item.frame
-		p.position = item.pos
+		live := p.session == s && p.playing
+		if live {
+			p.currentFrame = item.frame
+			p.position = item.pos
+		}
 		p.mu.Unlock()
+		if !live {
+			return
+		}
 
 		elapsed := time.Since(displayStart)
 		if sleep := frameInterval - elapsed; sleep > 0 {

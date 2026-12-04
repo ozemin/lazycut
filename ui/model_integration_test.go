@@ -76,6 +76,34 @@ func TestExportModalKeysCancelExport(t *testing.T) {
 	}
 }
 
+func TestPreviewStopsOnSectionOut(t *testing.T) {
+	path := synth(t, "v.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast")
+	player, err := video.NewPlayer(path, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer player.Close()
+	player.ToggleMute()
+	player.SetSize(80, 24)
+	out := 1520 * time.Millisecond
+	player.AddSection(time.Second, out)
+
+	var m tea.Model = NewModel(player)
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+	deadline := time.Now().Add(5 * time.Second)
+	for player.IsPlaying() && time.Now().Before(deadline) {
+		time.Sleep(time.Second / tickFPS)
+		m, _ = m.Update(TickMsg(time.Now()))
+	}
+
+	if player.IsPlaying() {
+		t.Fatal("preview did not stop")
+	}
+	if got := player.Position(); got != out {
+		t.Errorf("preview stopped at %v, want the section's Out %v", got, out)
+	}
+}
+
 func BenchmarkView(b *testing.B) {
 	path := synth(b, "v.mp4", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast")
 	player, err := video.NewPlayer(path, 24)

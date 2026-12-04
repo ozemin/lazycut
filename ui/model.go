@@ -164,6 +164,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.player.Seek(m.previewQueue[next].In)
 				} else {
 					m.player.Pause()
+					m.player.Seek(current.Out)
 					m.previewMode = false
 					m.previewQueue = nil
 					m.previewQueueIdx = 0
