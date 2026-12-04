@@ -132,7 +132,7 @@ func TestSeekSpamWhilePlaying(t *testing.T) {
 	dumpLeakProfile(t)
 }
 
-// Resize spam while paused: each SetSize spawns ffmpeg+chafa synchronously.
+// Resize spam while paused: SetSize must return without waiting on ffmpeg+chafa.
 func TestResizeSpamWhilePaused(t *testing.T) {
 	p := newTestPlayer(t, synthVideo)
 	p.Seek(5 * time.Second)
@@ -142,7 +142,7 @@ func TestResizeSpamWhilePaused(t *testing.T) {
 		p.SetSize(100+i, 30+i%3)
 	}
 	el := time.Since(start)
-	t.Logf("%d resizes in %v => %.1f ms/resize (blocking the UI goroutine)", n, el, float64(el.Milliseconds())/n)
+	t.Logf("%d resizes in %v => %.1f ms/resize", n, el, float64(el.Milliseconds())/n)
 }
 
 // Video clock drift: position advance vs wall clock over a playback window.
@@ -208,4 +208,51 @@ func TestPlayPastEOF(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	t.Logf("Play() at EOF: playing=%v pos=%v (expected: rewinds or stays stopped, not a busy loop)", p.IsPlaying(), p.Position())
 	p.Pause()
+}
+
+func waitFrameChange(p *Player, old string, d time.Duration) string {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if f := p.CurrentFrame(); f != "" && f != old {
+			return f
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return p.CurrentFrame()
+}
+
+func TestPausedSeekDoesNotBlock(t *testing.T) {
+	p := newTestPlayer(t, synthVideo)
+	p.SetSize(120, 30)
+	before := waitFrameChange(p, "", 5*time.Second)
+	if before == "" {
+		t.Fatal("no initial frame rendered")
+	}
+
+	p.Seek(17 * time.Second)
+	if p.CurrentFrame() != before {
+		t.Fatal("Seek rendered the uncached frame synchronously")
+	}
+	if after := waitFrameChange(p, before, 5*time.Second); after == before {
+		t.Fatal("frame never updated after Seek")
+	}
+}
+
+func TestCloseStopsFrameRender(t *testing.T) {
+	p := newTestPlayer(t, synthVideo)
+	p.SetSize(120, 30)
+	if waitFrameChange(p, "", 5*time.Second) == "" {
+		t.Fatal("no initial frame rendered")
+	}
+	base := runtime.NumGoroutine()
+
+	p.Seek(17 * time.Second)
+	p.Close()
+
+	if procs := append(childProcs(t, "ffmpeg"), childProcs(t, "chafa")...); len(procs) > 0 {
+		t.Errorf("render processes still running after Close: %v", procs)
+	}
+	if n := runtime.NumGoroutine(); n > base {
+		t.Errorf("goroutines still running after Close: %d > %d", n, base)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 	"unsafe"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -81,6 +82,11 @@ func BenchmarkView(b *testing.B) {
 		m.width, m.height = sz.w, sz.h
 		dims := CalculatePanelDimensions(sz.w, sz.h)
 		player.SetSize(dims.PreviewContentWidth, dims.PreviewContentHeight)
+		before := player.CurrentFrame()
+		deadline := time.Now().Add(5 * time.Second)
+		for player.CurrentFrame() == before && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
 		if player.CurrentFrame() == "" {
 			b.Fatal("no frame rendered")
 		}

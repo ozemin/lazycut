@@ -2,6 +2,7 @@ package video
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -13,7 +14,7 @@ import (
 	"sync"
 )
 
-func renderChafa(pixels []byte, pixW, pixH, termW, termH int) (string, error) {
+func renderChafa(ctx context.Context, pixels []byte, pixW, pixH, termW, termH int) (string, error) {
 	if len(pixels) != pixW*pixH*rgbaChannels {
 		return "", fmt.Errorf("pixel buffer size mismatch: got %d, want %d", len(pixels), pixW*pixH*rgbaChannels)
 	}
@@ -45,7 +46,7 @@ func renderChafa(pixels []byte, pixW, pixH, termW, termH int) (string, error) {
 	}
 	args = append(args, "-")
 
-	cmd := exec.Command("chafa", args...)
+	cmd := exec.CommandContext(ctx, "chafa", args...)
 	cmd.Stdin = bytes.NewReader(encoded)
 
 	out, err := cmd.Output()
