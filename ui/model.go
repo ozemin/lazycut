@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -164,6 +165,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.player.Seek(m.previewQueue[next].In)
 				} else {
 					m.player.Pause()
+					m.player.Seek(current.Out)
 					m.previewMode = false
 					m.previewQueue = nil
 					m.previewQueueIdx = 0
@@ -487,7 +489,8 @@ func (m Model) handleExportModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyBackspace:
 		if m.exportFocusField == 0 && len(m.exportFilename) > 0 {
-			m.exportFilename = m.exportFilename[:len(m.exportFilename)-1]
+			_, size := utf8.DecodeLastRuneInString(m.exportFilename)
+			m.exportFilename = m.exportFilename[:len(m.exportFilename)-size]
 		}
 		return m, nil
 
