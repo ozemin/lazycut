@@ -206,7 +206,7 @@ func (p *Player) Play() error {
 		prev.cancel()
 	}
 
-	p.audioPlayer.Start(pos.Seconds())
+	p.audioPlayer.Start(pos)
 
 	go p.renderLoop(s)
 	go p.displayLoop(s)
@@ -282,7 +282,7 @@ func (p *Player) Seek(position time.Duration) {
 
 	// s is non-nil only when playback was running, so it doubles as that check.
 	if s != nil {
-		p.audioPlayer.Start(position.Seconds())
+		p.audioPlayer.Start(position)
 		go p.renderLoop(s)
 		go p.displayLoop(s)
 		return
@@ -583,7 +583,7 @@ func (p *Player) renderFrame(ctx context.Context, position time.Duration, width,
 	pixW, pixH := computePixelDimensions(width, height, p.properties.Width, p.properties.Height)
 
 	ffmpegCmd := exec.CommandContext(ctx, "ffmpeg",
-		"-ss", fmt.Sprintf("%.3f", position.Seconds()),
+		"-ss", micros(position),
 		"-i", p.path,
 		"-vf", fmt.Sprintf("scale=%d:%d:flags=fast_bilinear", pixW, pixH),
 		"-vframes", "1",

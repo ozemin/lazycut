@@ -1,9 +1,9 @@
 package video
 
 import (
-	"fmt"
 	"os/exec"
 	"sync"
+	"time"
 )
 
 type AudioPlayer struct {
@@ -20,7 +20,7 @@ func NewAudioPlayer(filePath string) *AudioPlayer {
 	}
 }
 
-func (a *AudioPlayer) Start(position float64) {
+func (a *AudioPlayer) Start(position time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -34,7 +34,7 @@ func (a *AudioPlayer) Start(position float64) {
 		"-nodisp",
 		"-autoexit",
 		"-vn",
-		"-ss", formatSeconds(position),
+		"-ss", micros(position),
 		"-loglevel", "quiet",
 		a.filePath,
 	)
@@ -70,8 +70,4 @@ func (a *AudioPlayer) IsMuted() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.muted
-}
-
-func formatSeconds(seconds float64) string {
-	return fmt.Sprintf("%.3f", seconds)
 }
