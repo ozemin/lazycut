@@ -90,42 +90,41 @@ func ffprobeValue(t *testing.T, path, stream, entries string, extra ...string) s
 }
 
 func TestExportCancelRemovesPartialOutput(t *testing.T) {
-	sections := []Section{{In: 0, Out: 30 * time.Second}}
 	tests := []struct {
 		name string
-		run  func(ctx context.Context, output string, progress chan float64) error
+		run  func(context.Context, MultiExportOptions, chan float64) error
 	}{
-		{"single", func(ctx context.Context, output string, progress chan float64) error {
+		{"single", func(ctx context.Context, o MultiExportOptions, p chan float64) error {
 			_, err := ExportWithProgress(ctx, ExportOptions{
-				Input: synthVideo, Output: output, OutPoint: 30 * time.Second,
-				AspectRatio: Aspect1x1, Width: 640, Height: 360,
-			}, progress)
+				Input: o.Input, Output: o.Output, OutPoint: o.Sections[0].Out,
+				AspectRatio: o.AspectRatio, Width: o.Width, Height: o.Height,
+			}, p)
 			return err
 		}},
-		{"separate", func(ctx context.Context, output string, progress chan float64) error {
-			_, err := ExportSeparate(ctx, MultiExportOptions{
-				Input: synthVideo, Output: output, Sections: sections,
-				AspectRatio: Aspect1x1, Width: 640, Height: 360,
-			}, progress)
+		{"separate", func(ctx context.Context, o MultiExportOptions, p chan float64) error {
+			_, err := ExportSeparate(ctx, o, p)
 			return err
 		}},
-		{"concatenated", func(ctx context.Context, output string, progress chan float64) error {
-			_, err := ExportConcatenated(ctx, MultiExportOptions{
-				Input: synthVideo, Output: output, Sections: sections,
-				AspectRatio: Aspect1x1, Width: 640, Height: 360,
-			}, progress)
+		{"concatenated", func(ctx context.Context, o MultiExportOptions, p chan float64) error {
+			_, err := ExportConcatenated(ctx, o, p)
 			return err
 		}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
+			opts := MultiExportOptions{
+				Input: synthVideo, Output: filepath.Join(dir, "out.mp4"),
+				Sections:    []Section{{In: 0, Out: 30 * time.Second}},
+				AspectRatio: Aspect1x1, Width: 640, Height: 360,
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			progress := make(chan float64, 1000)
 			done := make(chan error, 1)
-			go func() { done <- tc.run(ctx, filepath.Join(dir, "out.mp4"), progress) }()
+			go func() { done <- tc.run(ctx, opts, progress) }()
 
 			<-progress
 			cancel()

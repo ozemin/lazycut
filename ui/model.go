@@ -127,10 +127,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.showExportModal = false
 		m.exportProgress = 0
 		m.exportProgressChan = nil
-		if m.exportCancel != nil {
-			m.exportCancel()
-			m.exportCancel = nil
-		}
+		m.exportCancel()
 		switch {
 		case errors.Is(msg.Err, context.Canceled):
 			m.exportStatus = "Export cancelled"

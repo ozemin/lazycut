@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-const ffmpegCancelGrace = 5 * time.Second
-
 type MultiExportOptions struct {
 	Input       string
 	Output      string
@@ -147,7 +145,7 @@ func ExportConcatenated(ctx context.Context, opts MultiExportOptions, progress c
 	}
 	args = append(args, "-progress", "pipe:2", output)
 
-	cmd := ffmpegCommand(ctx, args...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return "", fmt.Errorf("failed to get stderr pipe: %w", err)
@@ -181,13 +179,6 @@ func ExportConcatenated(ctx context.Context, opts MultiExportOptions, progress c
 
 	progress <- 1.0
 	return output, nil
-}
-
-func ffmpegCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = ffmpegCancelGrace
-	return cmd
 }
 
 func hasAudioStream(path string) (bool, error) {
@@ -312,7 +303,7 @@ func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<-
 
 	args = append(args, output)
 
-	cmd := ffmpegCommand(ctx, args...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return "", fmt.Errorf("failed to get stderr pipe: %w", err)
