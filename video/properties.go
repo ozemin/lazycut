@@ -13,13 +13,14 @@ import (
 )
 
 type VideoProperties struct {
-	Width    int
-	Height   int
-	Codec    string
-	FPS      float64
-	Bitrate  int64
-	FileSize int64
-	Duration time.Duration
+	Width     int
+	Height    int
+	Codec     string
+	FPS       float64
+	Bitrate   int64
+	FileSize  int64
+	Duration  time.Duration
+	StartTime time.Duration
 }
 
 type ffprobeOutput struct {
@@ -33,16 +34,17 @@ type ffprobeOutput struct {
 		} `json:"side_data_list"`
 	} `json:"streams"`
 	Format struct {
-		Duration string `json:"duration"`
-		Size     string `json:"size"`
-		BitRate  string `json:"bit_rate"`
+		Duration  string `json:"duration"`
+		Size      string `json:"size"`
+		BitRate   string `json:"bit_rate"`
+		StartTime string `json:"start_time"`
 	} `json:"format"`
 }
 
 func GetVideoProperties(path string) (*VideoProperties, error) {
 	cmd := exec.Command("ffprobe",
 		"-v", "error",
-		"-show_entries", "format=duration,size,bit_rate",
+		"-show_entries", "format=duration,size,bit_rate,start_time",
 		"-show_entries", "stream=width,height,codec_name,r_frame_rate:stream_side_data=rotation",
 		"-of", "json",
 		path,
@@ -81,6 +83,11 @@ func GetVideoProperties(path string) (*VideoProperties, error) {
 	if probe.Format.Duration != "" {
 		seconds, _ := strconv.ParseFloat(probe.Format.Duration, 64)
 		props.Duration = time.Duration(seconds * float64(time.Second))
+	}
+
+	if probe.Format.StartTime != "" {
+		seconds, _ := strconv.ParseFloat(probe.Format.StartTime, 64)
+		props.StartTime = time.Duration(seconds * float64(time.Second))
 	}
 
 	if probe.Format.Size != "" {

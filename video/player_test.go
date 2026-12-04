@@ -26,7 +26,7 @@ func TestNaturalEOFRestsOnLastShownFrame(t *testing.T) {
 		playing:       true,
 		session:       s,
 		frameInterval: time.Millisecond,
-		audioPlayer:   NewAudioPlayer(""),
+		audioPlayer:   NewAudioPlayer("", 0),
 	}
 	last := 958 * time.Millisecond
 	s.frames <- bufferedFrame{frame: "last", pos: last}

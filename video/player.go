@@ -173,7 +173,7 @@ func NewPlayer(path string, previewFPS int) (*Player, error) {
 		properties:  props,
 		previewFPS:  previewFPS,
 		cache:       NewFrameCache(DefaultCacheCapacity, props.FPS),
-		audioPlayer: NewAudioPlayer(path),
+		audioPlayer: NewAudioPlayer(path, props.StartTime),
 	}, nil
 }
 
