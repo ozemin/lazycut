@@ -50,13 +50,20 @@ func (t *Timeline) Render(width, height int) string {
 	barWidth := max(width-3, 10)
 
 	fps := t.player.FPS()
+	cursor := 0
+	if dur > 0 {
+		cursor = int(float64(pos) / float64(dur) * float64(barWidth))
+	}
+	peaks, waveState := t.player.Waveform()
+	waveTop, waveBottom := waveformLines(peaks, waveState, barWidth, cursor)
+
 	line1 := fmt.Sprintf(" %s %s / %s  %s", playIcon, formatDuration(pos, fps), formatDuration(dur, fps), muteIcon)
 	line2 := " " + t.markerLine(barWidth, dur, trim)
 	line3 := " " + t.progressBar(barWidth, pos, dur, trim)
 	line4 := " " + t.cursorLine(barWidth, pos, dur)
 	line5 := t.footerHelp(width)
 
-	content := strings.Join([]string{line1, line2, line3, line4, line5}, "\n")
+	content := strings.Join([]string{line1, waveTop, waveBottom, line2, line3, line4, line5}, "\n")
 
 	return lipgloss.NewStyle().
 		Width(width).
