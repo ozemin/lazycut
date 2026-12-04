@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -13,14 +14,17 @@ var probeCmd = &cobra.Command{
 	Short: "Print video properties and exit",
 	Args:  validateVideoArg,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		videoPath := args[0]
+		videoPath, err := filepath.Abs(args[0])
+		if err != nil {
+			return err
+		}
 
 		props, err := video.GetVideoProperties(videoPath)
 		if err != nil {
 			return fmt.Errorf("failed to get video properties: %w", err)
 		}
 
-		fmt.Print(props.Summary(videoPath))
+		fmt.Print(props.Summary(args[0]))
 		return nil
 	},
 }

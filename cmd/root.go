@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -53,7 +54,10 @@ Keyboard Shortcuts:
 			lipgloss.SetColorProfile(termenv.Ascii)
 		}
 
-		videoPath := args[0]
+		videoPath, err := filepath.Abs(args[0])
+		if err != nil {
+			return err
+		}
 
 		player, err := video.NewPlayer(videoPath, fps)
 		if err != nil {

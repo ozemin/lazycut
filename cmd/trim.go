@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,10 @@ Examples:
   lazycut trim --in 00:01:00 --out 00:02:00 -o output.mp4 clip.mp4`,
 	Args: validateVideoArg,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		videoPath := args[0]
+		videoPath, err := filepath.Abs(args[0])
+		if err != nil {
+			return err
+		}
 
 		inPoint, err := parseTimestamp(trimIn)
 		if err != nil {
