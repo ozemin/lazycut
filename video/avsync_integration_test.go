@@ -3,177 +3,101 @@
 package video
 
 import (
-	"bufio"
-	"bytes"
+	"encoding/binary"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
 
-type avSample struct {
-	at  time.Duration
-	pos time.Duration
-}
-
-// statsFFplay puts an ffplay wrapper first on PATH that keeps the real ffplay
-// but reports its audio clock on a FIFO and plays at volume 0.
-func statsFFplay(t *testing.T) string {
-	t.Helper()
-	real, err := exec.LookPath("ffplay")
-	if err != nil {
-		t.Skip("ffplay not installed")
-	}
+// A beep that starts 500ms after the seek point: decoding from the keyframe
+// before the seek (GOP 250, ~8s) instead of the seek itself plays it seconds late.
+func TestAudioStartsAtTheSeekPosition(t *testing.T) {
 	dir := t.TempDir()
-	fifo := filepath.Join(dir, "stats")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	script := "#!/bin/sh\nexec " + real + " \"$@\" -loglevel info -stats -volume 0 2>" + fifo + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "ffplay"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return fifo
-}
-
-func splitCR(data []byte, atEOF bool) (int, []byte, error) {
-	if i := bytes.IndexAny(data, "\r\n"); i >= 0 {
-		return i + 1, data[:i], nil
-	}
-	if atEOF && len(data) > 0 {
-		return len(data), data, nil
-	}
-	return 0, nil, nil
-}
-
-// readAudioClock records ffplay's audio clock (media time) against wall time
-// since t0. ffplay subtracts its output buffer from that clock, so it tracks
-// what is audible rather than what was decoded.
-func readAudioClock(fifo string, t0 time.Time) <-chan []avSample {
-	out := make(chan []avSample, 1)
-	go func() {
-		var samples []avSample
-		f, err := os.Open(fifo)
-		if err != nil {
-			out <- nil
-			return
-		}
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		sc.Split(splitCR)
-		for sc.Scan() {
-			at := time.Since(t0)
-			fields := strings.Fields(sc.Text())
-			if len(fields) < 2 || fields[1] != "M-A:" {
-				continue
-			}
-			c, err := strconv.ParseFloat(fields[0], 64)
-			if err != nil || math.IsNaN(c) {
-				continue
-			}
-			samples = append(samples, avSample{at: at, pos: time.Duration(c * float64(time.Second))})
-		}
-		out <- samples
-	}()
-	return out
-}
-
-func videoAt(video []avSample, at time.Duration) (time.Duration, bool) {
-	var pos time.Duration
-	found := false
-	for _, v := range video {
-		if v.at > at {
-			break
-		}
-		pos, found = v.pos, true
-	}
-	return pos, found
-}
-
-// TestAVSyncOffset measures how far the audio is ahead of the picture
-// (positive: audio first) after Play, by comparing ffplay's audio clock with
-// the position of the frame on screen. ffplay's own startup puts the audio a
-// few hundred ms behind; a seek that lands on the wrong keyframe puts it
-// seconds off.
-func TestAVSyncOffset(t *testing.T) {
-	dir := t.TempDir()
-	longGOP := filepath.Join(dir, "longgop.mp4")
-	ts := filepath.Join(dir, "longgop.ts")
+	mp4 := filepath.Join(dir, "beep.mp4")
+	ts := filepath.Join(dir, "beep.ts")
 	for _, args := range [][]string{
-		synthArgs(250, longGOP),
-		{"-y", "-v", "error", "-i", longGOP, "-c", "copy", "-f", "mpegts", ts},
+		{
+			"-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=10",
+			"-f", "lavfi", "-i", "aevalsrc=if(gte(t\\,5.5)\\,sin(2*PI*440*t)\\,0):s=48000:d=10",
+			"-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-c:a", "aac", mp4,
+		},
+		{"-y", "-v", "error", "-i", mp4, "-c", "copy", "-f", "mpegts", ts},
 	} {
 		if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 			t.Fatalf("ffmpeg: %v\n%s", err, out)
 		}
 	}
-	cases := []struct {
-		name string
-		path string
-	}{
-		{"gop30", synthVideo},
-		{"gop250", longGOP},
-		{"gop250-mpegts", ts},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			fifo := statsFFplay(t)
-			p := newTestPlayer(t, c.path)
-			p.ToggleMute()
-			p.SetSize(120, 30)
-			start := 5 * time.Second
-			p.Seek(start)
-			time.Sleep(300 * time.Millisecond)
-
-			t0 := time.Now()
-			audio := readAudioClock(fifo, t0)
-			if err := p.Play(); err != nil {
-				t.Fatal(err)
+	for _, path := range []string{mp4, ts} {
+		t.Run(filepath.Ext(path), func(t *testing.T) {
+			cmd := audioCommand(path, 5*time.Second)
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("audio decode: %v", err)
 			}
-			var video []avSample
-			for time.Since(t0) < 4*time.Second {
-				video = append(video, avSample{at: time.Since(t0), pos: p.Position()})
-				time.Sleep(2 * time.Millisecond)
-			}
-			p.Pause()
-			a := <-audio
-			if len(a) == 0 {
-				t.Fatal("no audio clock samples from ffplay")
-			}
-
-			firstFrame := time.Duration(-1)
-			for _, v := range video {
-				if v.pos > start {
-					firstFrame = v.at - p.frameInterval
+			first := -1
+			for i := 0; i+4 <= len(out); i += 4 {
+				if math.Abs(float64(math.Float32frombits(binary.LittleEndian.Uint32(out[i:])))) > 0.05 {
+					first = i / audioFrameBytes
 					break
 				}
 			}
-			var sum time.Duration
-			n := 0
-			for _, s := range a {
-				v, ok := videoAt(video, s.at)
-				if !ok || s.at < firstFrame+500*time.Millisecond {
-					continue
-				}
-				sum += s.pos - p.properties.StartTime - v
-				n++
+			if first < 0 {
+				t.Fatal("no beep in the decoded audio")
 			}
-			if n == 0 {
-				t.Fatal("audio and picture never overlapped")
-			}
-			mean := sum / time.Duration(n)
-			t.Logf("audio starts at %v (wall %v), first frame at wall %v; audio ahead of picture by %v on average",
-				(a[0].pos - p.properties.StartTime).Round(time.Millisecond), a[0].at.Round(time.Millisecond),
-				firstFrame.Round(time.Millisecond), mean.Round(time.Millisecond))
-			if mean.Abs() > time.Second {
-				t.Errorf("audio is %v off the picture", mean.Round(time.Millisecond))
+			at := time.Duration(first) * time.Second / audioSampleRate
+			if d := at - 500*time.Millisecond; d.Abs() > 30*time.Millisecond {
+				t.Fatalf("beep heard %v after the seek point, want 500ms", at)
 			}
 		})
+	}
+}
+
+// The picture on screen follows the session clock, whatever drives it.
+func TestPictureFollowsTheClock(t *testing.T) {
+	p := newTestPlayer(t, synthVideo)
+	p.SetSize(120, 30)
+	p.Seek(5 * time.Second)
+	if err := p.Play(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	var worst time.Duration
+	for range 100 {
+		p.mu.Lock()
+		clk, pos := p.session.clock, p.position
+		p.mu.Unlock()
+		if clk.clk.Load() == nil {
+			t.Fatal("clock not started 1s after Play")
+		}
+		worst = max(worst, (clk.Now() - pos).Abs())
+		time.Sleep(20 * time.Millisecond)
+	}
+	p.Pause()
+	t.Logf("picture at most %v off the clock", worst)
+	if limit := 3 * p.frameInterval; worst > limit {
+		t.Fatalf("picture %v off the clock, want at most %v", worst, limit)
+	}
+}
+
+func TestUnmuteWhilePlayingRestoresSound(t *testing.T) {
+	if _, err := sharedAudioContext(); err != nil {
+		t.Skipf("no audio device: %v", err)
+	}
+	p := newTestPlayer(t, synthVideo)
+	p.SetSize(120, 30)
+	if err := p.Play(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	p.ToggleMute()
+	a := p.audioPlayer
+	a.mu.Lock()
+	player := a.player
+	a.mu.Unlock()
+	p.Pause()
+	if player == nil || player.Volume() != 1 {
+		t.Fatal("unmuting while playing left the sound off")
 	}
 }

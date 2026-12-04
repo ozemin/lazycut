@@ -1,15 +1,22 @@
 package video
 
 import (
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/ebitengine/oto/v3"
 )
 
+func noAudioDevice() (*oto.Context, error) {
+	return nil, errors.New("no audio device")
+}
+
 func TestRetiredSessionLeavesPositionAlone(t *testing.T) {
-	p := &Player{frameInterval: time.Millisecond}
+	p := &Player{frameInterval: time.Millisecond, audioPlayer: &AudioPlayer{context: noAudioDevice}}
 	// select picks at random between the buffered frame and Done, so one try passes by luck half the time.
 	for range 64 {
-		s := newSession()
+		s := newSession(0)
 		s.frames <- bufferedFrame{frame: "stale", pos: time.Second}
 		s.cancel()
 		p.displayLoop(s)
@@ -20,15 +27,16 @@ func TestRetiredSessionLeavesPositionAlone(t *testing.T) {
 }
 
 func TestNaturalEOFRestsOnLastShownFrame(t *testing.T) {
-	s := newSession()
+	last := 958 * time.Millisecond
+	s := newSession(last - time.Millisecond)
 	p := &Player{
 		duration:      time.Second,
+		position:      last - time.Millisecond,
 		playing:       true,
 		session:       s,
 		frameInterval: time.Millisecond,
-		audioPlayer:   NewAudioPlayer("", 0),
+		audioPlayer:   &AudioPlayer{context: noAudioDevice},
 	}
-	last := 958 * time.Millisecond
 	s.frames <- bufferedFrame{frame: "last", pos: last}
 	close(s.frames)
 	p.displayLoop(s)

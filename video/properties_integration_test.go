@@ -51,3 +51,13 @@ func TestRotatedVideoReportsDisplaySize(t *testing.T) {
 		t.Errorf("output size = %dx%d, want 360x202", outProps.Width, outProps.Height)
 	}
 }
+
+func TestDurationIsTheVideoStreamsWhenAudioRunsLonger(t *testing.T) {
+	props, err := GetVideoProperties(longAudioVideo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if props.Duration != 5*time.Second {
+		t.Fatalf("duration = %v, want the video's 5s", props.Duration)
+	}
+}

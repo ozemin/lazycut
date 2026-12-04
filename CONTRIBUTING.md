@@ -8,9 +8,8 @@ lazycut shells out to external binaries at runtime — they must be on your `PAT
 
 | Tool | Used for |
 |------|----------|
-| `ffmpeg` | frame decoding and export |
+| `ffmpeg` | frame and audio decoding, and export |
 | `ffprobe` | reading video properties |
-| `ffplay` | audio playback |
 | `chafa` | rendering frames as terminal graphics |
 
 The Go toolchain version is pinned in [`go.mod`](go.mod).

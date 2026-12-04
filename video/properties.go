@@ -13,14 +13,13 @@ import (
 )
 
 type VideoProperties struct {
-	Width     int
-	Height    int
-	Codec     string
-	FPS       float64
-	Bitrate   int64
-	FileSize  int64
-	Duration  time.Duration
-	StartTime time.Duration
+	Width    int
+	Height   int
+	Codec    string
+	FPS      float64
+	Bitrate  int64
+	FileSize int64
+	Duration time.Duration
 }
 
 type ffprobeOutput struct {
@@ -29,15 +28,15 @@ type ffprobeOutput struct {
 		Height       int    `json:"height"`
 		CodecName    string `json:"codec_name"`
 		RFrameRate   string `json:"r_frame_rate"`
+		Duration     string `json:"duration"`
 		SideDataList []struct {
 			Rotation float64 `json:"rotation"`
 		} `json:"side_data_list"`
 	} `json:"streams"`
 	Format struct {
-		Duration  string `json:"duration"`
-		Size      string `json:"size"`
-		BitRate   string `json:"bit_rate"`
-		StartTime string `json:"start_time"`
+		Duration string `json:"duration"`
+		Size     string `json:"size"`
+		BitRate  string `json:"bit_rate"`
 	} `json:"format"`
 }
 
@@ -49,8 +48,8 @@ func parseSeconds(s string) time.Duration {
 func GetVideoProperties(path string) (*VideoProperties, error) {
 	cmd := exec.Command("ffprobe",
 		"-v", "error",
-		"-show_entries", "format=duration,size,bit_rate,start_time",
-		"-show_entries", "stream=width,height,codec_name,r_frame_rate:stream_side_data=rotation",
+		"-show_entries", "format=duration,size,bit_rate",
+		"-show_entries", "stream=width,height,codec_name,r_frame_rate,duration:stream_side_data=rotation",
 		"-of", "json",
 		path,
 	)
@@ -69,6 +68,7 @@ func GetVideoProperties(path string) (*VideoProperties, error) {
 	}
 
 	props := &VideoProperties{}
+	var videoDuration time.Duration
 
 	for _, stream := range probe.Streams {
 		if stream.Width > 0 && stream.Height > 0 {
@@ -76,6 +76,7 @@ func GetVideoProperties(path string) (*VideoProperties, error) {
 			props.Height = stream.Height
 			props.Codec = stream.CodecName
 			props.FPS = parseFrameRate(stream.RFrameRate)
+			videoDuration = parseSeconds(stream.Duration)
 			for _, sd := range stream.SideDataList {
 				if int(math.Abs(sd.Rotation))%180 == 90 {
 					props.Width, props.Height = props.Height, props.Width
@@ -85,8 +86,11 @@ func GetVideoProperties(path string) (*VideoProperties, error) {
 		}
 	}
 
+	// The picture ends with the video stream, which is shorter than the container when the audio runs on.
 	props.Duration = parseSeconds(probe.Format.Duration)
-	props.StartTime = parseSeconds(probe.Format.StartTime)
+	if videoDuration > 0 {
+		props.Duration = videoDuration
+	}
 
 	if probe.Format.Size != "" {
 		props.FileSize, _ = strconv.ParseInt(probe.Format.Size, 10, 64)
