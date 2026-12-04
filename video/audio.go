@@ -7,16 +7,17 @@ import (
 )
 
 type AudioPlayer struct {
-	filePath string
-	cmd      *exec.Cmd
-	muted    bool
-	mu       sync.Mutex
+	filePath  string
+	startTime time.Duration
+	cmd       *exec.Cmd
+	muted     bool
+	mu        sync.Mutex
 }
 
-func NewAudioPlayer(filePath string) *AudioPlayer {
+func NewAudioPlayer(filePath string, startTime time.Duration) *AudioPlayer {
 	return &AudioPlayer{
-		filePath: filePath,
-		muted:    false,
+		filePath:  filePath,
+		startTime: startTime,
 	}
 }
 
@@ -30,11 +31,14 @@ func (a *AudioPlayer) Start(position time.Duration) {
 
 	a.stopLocked()
 
+	// ffplay's -ss lands on the keyframe before position, so atrim drops the audio
+	// up to it. atrim sees container timestamps, which begin at startTime.
 	a.cmd = exec.Command("ffplay",
 		"-nodisp",
 		"-autoexit",
 		"-vn",
 		"-ss", micros(position),
+		"-af", "atrim=start="+micros(a.startTime+position),
 		"-loglevel", "quiet",
 		a.filePath,
 	)
