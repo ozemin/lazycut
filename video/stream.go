@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -121,6 +122,18 @@ func (s *FrameStream) NeedsRestart(termW, termH, fps, videoW int) bool {
 	}
 	return s.width != termW || s.height != termH ||
 		s.targetFPS != fps || s.videoWidth != videoW
+}
+
+// Wait reaps ffmpeg without killing it, so a clean exit can be told from a crash.
+func (s *FrameStream) Wait() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cmd == nil {
+		return os.ErrClosed
+	}
+	err := s.cmd.Wait()
+	s.cmd = nil
+	return err
 }
 
 func (s *FrameStream) PixelDimensions() (int, int) {

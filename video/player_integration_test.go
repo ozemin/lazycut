@@ -260,3 +260,35 @@ func TestCloseStopsFrameRender(t *testing.T) {
 		t.Errorf("goroutines still running after Close: %d > %d", n, base)
 	}
 }
+
+// The container outlives the video stream when audio runs longer, so ffmpeg's
+// clean exit, not the probed duration, marks the end of the picture.
+func TestPlaybackStopsWhenVideoEndsBeforeAudio(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "longaudio.mp4")
+	out, err := exec.Command("ffmpeg", "-y", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=5",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6",
+		"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v\n%s", err, out)
+	}
+	p := newTestPlayer(t, path)
+	p.SetSize(120, 30)
+	p.Seek(4 * time.Second)
+	if err := p.Play(); err != nil {
+		t.Fatal(err)
+	}
+	var last time.Duration
+	deadline := time.Now().Add(4 * time.Second)
+	for p.IsPlaying() && time.Now().Before(deadline) {
+		pos := p.Position()
+		if pos < last {
+			t.Fatalf("position went back from %v to %v", last, pos)
+		}
+		last = pos
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p.IsPlaying() {
+		t.Fatalf("still playing at %v, 4s after starting 1s before the video ends", p.Position())
+	}
+}

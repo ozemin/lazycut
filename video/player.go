@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"sync"
 	"time"
@@ -418,9 +419,10 @@ func (p *Player) renderLoop(s *session) {
 
 		frameBytes, err := currentStream.NextFrame()
 		if err != nil {
+			ended := errors.Is(err, io.EOF) && currentStream.Wait() == nil
 			currentStream.Close()
 			currentStream = nil
-			if renderPos >= p.duration-frameInterval {
+			if ended || renderPos >= p.duration-frameInterval {
 				return // natural EOF
 			}
 			failures++
