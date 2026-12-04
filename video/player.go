@@ -13,6 +13,8 @@ import (
 
 const frameBufferSize = 15
 
+const prerollTimeout = 500 * time.Millisecond
+
 // Without backoff, a run that never yields a frame respawns ffmpeg as fast as it can fail.
 const (
 	maxRenderFailures  = 8
@@ -35,6 +37,7 @@ type session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	frames chan bufferedFrame
+	clock  clock // guarded by Player.mu; nil until the preroll ends
 }
 
 func newSession() *session {
@@ -162,6 +165,9 @@ func NewPlayer(path string, previewFPS int) (*Player, error) {
 		previewFPS = 24
 	}
 
+	// Open the device now rather than on the first Play, which starts the sound under mu.
+	_, _ = sharedAudioContext()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Player{
 		ctx:         ctx,
@@ -174,7 +180,7 @@ func NewPlayer(path string, previewFPS int) (*Player, error) {
 		properties:  props,
 		previewFPS:  previewFPS,
 		cache:       NewFrameCache(DefaultCacheCapacity, props.FPS),
-		audioPlayer: NewAudioPlayer(path, props.StartTime),
+		audioPlayer: NewAudioPlayer(path),
 	}, nil
 }
 
@@ -202,7 +208,6 @@ func (p *Player) Play() error {
 	p.pendingFrame = nil
 	p.shownGen = p.frameGen
 	p.frameInterval = time.Second / time.Duration(p.previewFPS)
-	pos := p.position
 	prev := p.session
 	s := newSession()
 	p.session = s
@@ -211,8 +216,6 @@ func (p *Player) Play() error {
 	if prev != nil {
 		prev.cancel()
 	}
-
-	p.audioPlayer.Start(pos)
 
 	go p.renderLoop(s)
 	go p.displayLoop(s)
@@ -288,7 +291,6 @@ func (p *Player) Seek(position time.Duration) {
 
 	// s is non-nil only when playback was running, so it doubles as that check.
 	if s != nil {
-		p.audioPlayer.Start(position)
 		go p.renderLoop(s)
 		go p.displayLoop(s)
 		return
@@ -387,6 +389,7 @@ func (p *Player) renderLoop(s *session) {
 		width := p.width
 		height := p.height
 		frameInterval := p.frameInterval
+		clk := s.clock
 		p.mu.Unlock()
 
 		if width <= 0 || height <= 0 {
@@ -433,6 +436,12 @@ func (p *Player) renderLoop(s *session) {
 		}
 		failures = 0
 
+		// chafa is the slow step: a frame the clock has already passed is not worth drawing.
+		if clk != nil && clk.Now() >= renderPos+frameInterval {
+			renderPos += frameInterval
+			continue
+		}
+
 		pixW, pixH := currentStream.PixelDimensions()
 		frame, err := p.renderFrameFromPixels(s.ctx, frameBytes, pixW, pixH, width, height)
 		if err != nil {
@@ -472,7 +481,7 @@ func renderBackoff(failures int) time.Duration {
 	return min(renderBackoffStart<<(failures-1), renderBackoffMax)
 }
 
-// Unlike natural EOF, a failed run leaves the position where it is.
+// Only the live session stops playback; a Pause or Seek already stopped a retired one.
 func (p *Player) stopPlayback(s *session) {
 	p.mu.Lock()
 	stopped := p.session == s && p.playing
@@ -486,35 +495,69 @@ func (p *Player) stopPlayback(s *session) {
 	}
 }
 
+// displayLoop holds the clock and the sound until the first frame is ready
+// (or prerollTimeout passes), then shows each frame when the clock reaches it.
 func (p *Player) displayLoop(s *session) {
 	p.mu.Lock()
 	frameInterval := p.frameInterval
 	p.mu.Unlock()
 
-	for {
-		var item bufferedFrame
-		select {
-		case f, ok := <-s.frames:
-			if !ok {
-				// Producer is gone. Only report end of video if this session is
-				// still the live one — otherwise a Pause or Seek retired it.
-				p.mu.Lock()
-				ended := p.session == s && p.playing
-				if ended {
-					p.playing = false
-				}
-				p.mu.Unlock()
-				if ended {
-					p.audioPlayer.Stop()
-				}
-				return
-			}
-			item = f
-		case <-s.ctx.Done():
+	var item bufferedFrame
+	have := false
+	select {
+	case f, ok := <-s.frames:
+		if !ok {
+			p.stopPlayback(s)
 			return
 		}
+		item, have = f, true
+	case <-time.After(prerollTimeout):
+	case <-s.ctx.Done():
+		return
+	}
 
-		displayStart := time.Now()
+	clk := p.startClock(s)
+	if clk == nil {
+		return
+	}
+
+	for {
+		if !have {
+			select {
+			case f, ok := <-s.frames:
+				if !ok {
+					p.stopPlayback(s)
+					return
+				}
+				item = f
+			case <-s.ctx.Done():
+				return
+			}
+		}
+		have = false
+
+		closed := false
+	catchUp:
+		for clk.Now() >= item.pos+frameInterval {
+			select {
+			case f, ok := <-s.frames:
+				if !ok {
+					closed = true
+					break catchUp
+				}
+				item = f
+			default:
+				break catchUp
+			}
+		}
+
+		if wait := item.pos - clk.Now(); wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-s.ctx.Done():
+				return
+			}
+		}
 
 		// Cancelling does not stop a frame already taken from the channel; the
 		// check under mu is what keeps a retired run from moving the position.
@@ -528,16 +571,24 @@ func (p *Player) displayLoop(s *session) {
 		if !live {
 			return
 		}
-
-		elapsed := time.Since(displayStart)
-		if sleep := frameInterval - elapsed; sleep > 0 {
-			select {
-			case <-time.After(sleep):
-			case <-s.ctx.Done():
-				return
-			}
+		if closed {
+			p.stopPlayback(s)
+			return
 		}
 	}
+}
+
+// startClock starts the sound at the current position and returns the clock
+// that drives the picture, or nil if a Pause or Seek retired the session.
+// Starting under mu means a Pause or Seek that follows will stop this sound.
+func (p *Player) startClock(s *session) clock {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.session != s || !p.playing {
+		return nil
+	}
+	s.clock = p.audioPlayer.Start(p.position)
+	return s.clock
 }
 
 // requestFrame keeps ffmpeg+chafa off the caller's (UI) goroutine. One worker

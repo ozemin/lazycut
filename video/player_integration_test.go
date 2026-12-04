@@ -55,7 +55,7 @@ func newTestPlayer(t *testing.T, path string) *Player {
 	if err != nil {
 		t.Fatalf("NewPlayer: %v", err)
 	}
-	p.ToggleMute() // keep ffplay out of the picture unless a test wants it
+	p.ToggleMute() // keep tests silent; the audio still runs and drives the clock
 	t.Cleanup(p.Close)
 	return p
 }
@@ -111,7 +111,7 @@ func TestRapidToggle(t *testing.T) {
 // Seek spam while playing: measures cost per Seek and process churn.
 func TestSeekSpamWhilePlaying(t *testing.T) {
 	p := newTestPlayer(t, synthVideo)
-	p.ToggleMute() // unmute so ffplay churn is included
+	p.ToggleMute() // unmute so audio churn is included
 	p.SetSize(120, 30)
 	if err := p.Play(); err != nil {
 		t.Fatal(err)
@@ -122,13 +122,13 @@ func TestSeekSpamWhilePlaying(t *testing.T) {
 	start := time.Now()
 	for i := 0; i < n; i++ {
 		p.Seek(time.Duration(1+i%20) * time.Second)
-		for _, pid := range childProcs(t, "ffplay") {
+		for _, pid := range childProcs(t, "ffmpeg") {
 			seen[pid] = true
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	el := time.Since(start)
-	t.Logf("%d seeks in %v => %.1f ms/seek (incl. 20ms sleep); distinct ffplay pids observed=%d", n, el, float64(el.Milliseconds())/n, len(seen))
+	t.Logf("%d seeks in %v => %.1f ms/seek (incl. 20ms sleep); distinct ffmpeg pids observed=%d", n, el, float64(el.Milliseconds())/n, len(seen))
 	base := runtime.NumGoroutine()
 	p.Pause()
 	after := waitGoroutines(base-2, 3*time.Second)
