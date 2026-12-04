@@ -4,11 +4,13 @@ package video
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,4 +144,82 @@ func TestExportCancelRemovesPartialOutput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReencodedExportsPlayInQuickTime(t *testing.T) {
+	hdr := filepath.Join(t.TempDir(), "hdr.mov")
+	if out, err := exec.Command("ffmpeg", "-y", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "2",
+		"-c:v", "libx265", "-x265-params", "log-level=error", "-preset", "ultrafast",
+		"-pix_fmt", "yuv420p10le", "-tag:v", "hvc1",
+		"-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc",
+		"-c:a", "pcm_s16le", "-shortest", hdr).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v\n%s", err, out)
+	}
+
+	tests := []struct {
+		name string
+		run  func(MultiExportOptions) ([]string, error)
+	}{
+		{"single", func(o MultiExportOptions) ([]string, error) {
+			out, err := ExportWithProgress(context.Background(), ExportOptions{
+				Input: o.Input, Output: o.Output, OutPoint: o.Sections[0].Out,
+				AspectRatio: o.AspectRatio, Width: o.Width, Height: o.Height,
+			}, make(chan float64, 1000))
+			return []string{out}, err
+		}},
+		{"separate", func(o MultiExportOptions) ([]string, error) {
+			return ExportSeparate(context.Background(), o, make(chan float64, 1000))
+		}},
+		{"concatenated", func(o MultiExportOptions) ([]string, error) {
+			out, err := ExportConcatenated(context.Background(), o, make(chan float64, 1000))
+			return []string{out}, err
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			outs, err := tc.run(MultiExportOptions{
+				Input: hdr, Output: filepath.Join(t.TempDir(), "out.mov"),
+				Sections:    []Section{{In: 0, Out: time.Second}},
+				AspectRatio: Aspect9x16, Width: 640, Height: 360,
+			})
+			if err != nil {
+				t.Fatalf("export: %v", err)
+			}
+			for _, out := range outs {
+				if got := ffprobeValue(t, out, "v", "stream=codec_name,pix_fmt"); got != "h264,yuv420p" {
+					t.Errorf("video = %s, want h264,yuv420p", got)
+				}
+				if got := ffprobeValue(t, out, "a", "stream=codec_name"); got != "aac" {
+					t.Errorf("audio = %s, want aac", got)
+				}
+				if got := topLevelAtoms(t, out); slices.Index(got, "moov") > slices.Index(got, "mdat") {
+					t.Errorf("atoms = %v, want moov before mdat", got)
+				}
+			}
+		})
+	}
+}
+
+func topLevelAtoms(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var atoms []string
+	for len(data) >= 8 {
+		size := uint64(binary.BigEndian.Uint32(data))
+		atoms = append(atoms, string(data[4:8]))
+		if size == 1 && len(data) >= 16 {
+			size = binary.BigEndian.Uint64(data[8:])
+		}
+		if size < 8 || size > uint64(len(data)) {
+			break
+		}
+		data = data[size:]
+	}
+	return atoms
 }

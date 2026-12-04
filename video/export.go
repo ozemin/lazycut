@@ -13,6 +13,13 @@ import (
 	"time"
 )
 
+// yuv420p forces 8-bit output: 10-bit HDR sources otherwise yield High 10
+// H.264, which QuickTime cannot decode.
+var reencodeArgs = []string{
+	"-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+	"-c:a", "aac", "-movflags", "+faststart",
+}
+
 type MultiExportOptions struct {
 	Input       string
 	Output      string
@@ -144,6 +151,7 @@ func ExportConcatenated(ctx context.Context, opts MultiExportOptions, progress c
 	if hasAudio {
 		args = append(args, "-map", "[a]")
 	}
+	args = append(args, reencodeArgs...)
 	args = append(args, "-progress", "pipe:2", output)
 
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
@@ -257,6 +265,7 @@ func BuildFFmpegCommand(opts ExportOptions) string {
 		cropFilter := buildCropFilter(opts.Width, opts.Height, opts.AspectRatio)
 		if cropFilter != "" {
 			args = append(args, "-vf", cropFilter)
+			args = append(args, reencodeArgs...)
 		}
 	} else {
 		args = append(args, "-c", "copy")
@@ -297,6 +306,7 @@ func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<-
 		cropFilter := buildCropFilter(opts.Width, opts.Height, opts.AspectRatio)
 		if cropFilter != "" {
 			args = append(args, "-vf", cropFilter)
+			args = append(args, reencodeArgs...)
 		}
 	} else {
 		args = append(args, "-c", "copy")
