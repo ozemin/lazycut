@@ -2,6 +2,7 @@ package video
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -285,11 +286,11 @@ func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<-
 	totalMicros := float64(duration.Microseconds())
 
 	args := []string{
-		"-y",
+		"-y", "-v", "error",
 		"-ss", micros(opts.InPoint),
 		"-i", opts.Input,
 		"-t", micros(duration),
-		"-progress", "pipe:2",
+		"-progress", "pipe:1",
 	}
 
 	if opts.AspectRatio != AspectOriginal && opts.Width > 0 && opts.Height > 0 {
@@ -304,16 +305,18 @@ func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<-
 	args = append(args, output)
 
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	stderr, err := cmd.StderrPipe()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", fmt.Errorf("failed to get stderr pipe: %w", err)
+		return "", fmt.Errorf("failed to get stdout pipe: %w", err)
 	}
 
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("failed to start ffmpeg: %w", err)
 	}
 
-	scanner := bufio.NewScanner(stderr)
+	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "out_time_us=") {
@@ -333,7 +336,7 @@ func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<-
 			_ = os.Remove(output)
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("ffmpeg failed: %w", err)
+		return "", fmt.Errorf("ffmpeg failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
 	progress <- 1.0
