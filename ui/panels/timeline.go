@@ -63,7 +63,7 @@ func (t *Timeline) Render(width, height int) string {
 	line4 := " " + t.cursorLine(barWidth, pos, dur)
 	line5 := t.footerHelp(width)
 
-	content := strings.Join([]string{line1, waveTop, waveBottom, line2, line3, line4, line5}, "\n")
+	content := strings.Join([]string{line1, line2, waveTop, waveBottom, line3, line4, line5}, "\n")
 
 	return lipgloss.NewStyle().
 		Width(width).
