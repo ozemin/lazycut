@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"sync"
+	"time"
 )
 
 type AudioPlayer struct {
@@ -34,7 +35,7 @@ func (a *AudioPlayer) Start(position float64) {
 		"-nodisp",
 		"-autoexit",
 		"-vn",
-		"-ss", formatSeconds(position),
+		"-ss", formatSeconds(time.Duration(position*float64(time.Second))),
 		"-loglevel", "quiet",
 		a.filePath,
 	)
@@ -72,6 +73,7 @@ func (a *AudioPlayer) IsMuted() bool {
 	return a.muted
 }
 
-func formatSeconds(seconds float64) string {
-	return fmt.Sprintf("%.3f", seconds)
+// Truncated whole microseconds: a rounded-up seek lands past the frame and ffmpeg skips it.
+func formatSeconds(d time.Duration) string {
+	return fmt.Sprintf("%dus", d.Microseconds())
 }

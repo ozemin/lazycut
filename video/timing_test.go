@@ -26,3 +26,22 @@ func TestRenderBackoff(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatSecondsNeverRoundsPastFrame(t *testing.T) {
+	tests := []struct {
+		in   time.Duration
+		want string
+	}{
+		{0, "0us"},
+		{66733333 * time.Nanosecond, "66733us"},
+		{33366667 * time.Nanosecond, "33366us"},
+		{100100 * time.Microsecond, "100100us"},
+		{90*time.Second + 999999999*time.Nanosecond, "90999999us"},
+	}
+
+	for _, tc := range tests {
+		if got := formatSeconds(tc.in); got != tc.want {
+			t.Errorf("formatSeconds(%v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

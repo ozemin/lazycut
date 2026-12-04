@@ -530,7 +530,7 @@ func (p *Player) renderFrame(position time.Duration, width, height int) (string,
 	pixW, pixH := computePixelDimensions(width, height, p.properties.Width, p.properties.Height)
 
 	ffmpegCmd := exec.Command("ffmpeg",
-		"-ss", fmt.Sprintf("%.3f", position.Seconds()),
+		"-ss", formatSeconds(position),
 		"-i", p.path,
 		"-vf", fmt.Sprintf("scale=%d:%d:flags=fast_bilinear", pixW, pixH),
 		"-vframes", "1",

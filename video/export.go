@@ -242,9 +242,9 @@ func BuildFFmpegCommand(opts ExportOptions) string {
 
 	args := []string{
 		"ffmpeg", "-y",
-		"-ss", fmt.Sprintf("%.3f", opts.InPoint.Seconds()),
+		"-ss", formatSeconds(opts.InPoint),
 		"-i", filepath.Base(opts.Input),
-		"-t", fmt.Sprintf("%.3f", duration.Seconds()),
+		"-t", formatSeconds(duration),
 	}
 
 	if opts.AspectRatio != AspectOriginal && opts.Width > 0 && opts.Height > 0 {
@@ -281,9 +281,9 @@ func ExportWithProgress(opts ExportOptions, progress chan<- float64) (string, er
 
 	args := []string{
 		"-y",
-		"-ss", fmt.Sprintf("%.3f", opts.InPoint.Seconds()),
+		"-ss", formatSeconds(opts.InPoint),
 		"-i", opts.Input,
-		"-t", fmt.Sprintf("%.3f", duration.Seconds()),
+		"-t", formatSeconds(duration),
 		"-progress", "pipe:2",
 	}
 
