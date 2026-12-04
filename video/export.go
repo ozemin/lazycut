@@ -110,11 +110,11 @@ func ExportConcatenated(opts MultiExportOptions, progress chan<- float64) (strin
 	var filter, concatInputs strings.Builder
 	var total time.Duration
 	for i, sec := range opts.Sections {
-		start, end := sec.In.Seconds(), sec.Out.Seconds()
-		fmt.Fprintf(&filter, "[0:v]trim=start=%.6f:end=%.6f,setpts=PTS-STARTPTS[v%d];", start, end, i)
+		start, end := micros(sec.In), micros(sec.Out)
+		fmt.Fprintf(&filter, "[0:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS[v%d];", start, end, i)
 		fmt.Fprintf(&concatInputs, "[v%d]", i)
 		if hasAudio {
-			fmt.Fprintf(&filter, "[0:a]atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS[a%d];", start, end, i)
+			fmt.Fprintf(&filter, "[0:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS[a%d];", start, end, i)
 			fmt.Fprintf(&concatInputs, "[a%d]", i)
 		}
 		total += sec.Duration()
@@ -242,9 +242,9 @@ func BuildFFmpegCommand(opts ExportOptions) string {
 
 	args := []string{
 		"ffmpeg", "-y",
-		"-ss", formatSeconds(opts.InPoint),
+		"-ss", micros(opts.InPoint),
 		"-i", filepath.Base(opts.Input),
-		"-t", formatSeconds(duration),
+		"-t", micros(duration),
 	}
 
 	if opts.AspectRatio != AspectOriginal && opts.Width > 0 && opts.Height > 0 {
@@ -281,9 +281,9 @@ func ExportWithProgress(opts ExportOptions, progress chan<- float64) (string, er
 
 	args := []string{
 		"-y",
-		"-ss", formatSeconds(opts.InPoint),
+		"-ss", micros(opts.InPoint),
 		"-i", opts.Input,
-		"-t", formatSeconds(duration),
+		"-t", micros(duration),
 		"-progress", "pipe:2",
 	}
 

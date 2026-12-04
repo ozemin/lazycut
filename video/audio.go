@@ -1,7 +1,6 @@
 package video
 
 import (
-	"fmt"
 	"os/exec"
 	"sync"
 	"time"
@@ -21,7 +20,7 @@ func NewAudioPlayer(filePath string) *AudioPlayer {
 	}
 }
 
-func (a *AudioPlayer) Start(position float64) {
+func (a *AudioPlayer) Start(position time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -35,7 +34,7 @@ func (a *AudioPlayer) Start(position float64) {
 		"-nodisp",
 		"-autoexit",
 		"-vn",
-		"-ss", formatSeconds(time.Duration(position*float64(time.Second))),
+		"-ss", micros(position),
 		"-loglevel", "quiet",
 		a.filePath,
 	)
@@ -71,9 +70,4 @@ func (a *AudioPlayer) IsMuted() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.muted
-}
-
-// Truncated whole microseconds: a rounded-up seek lands past the frame and ffmpeg skips it.
-func formatSeconds(d time.Duration) string {
-	return fmt.Sprintf("%dus", d.Microseconds())
 }

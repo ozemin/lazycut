@@ -27,7 +27,7 @@ func TestRenderBackoff(t *testing.T) {
 	}
 }
 
-func TestFormatSecondsNeverRoundsPastFrame(t *testing.T) {
+func TestMicrosNeverRoundsPastFrame(t *testing.T) {
 	tests := []struct {
 		in   time.Duration
 		want string
@@ -40,8 +40,8 @@ func TestFormatSecondsNeverRoundsPastFrame(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		if got := formatSeconds(tc.in); got != tc.want {
-			t.Errorf("formatSeconds(%v) = %q, want %q", tc.in, got, tc.want)
+		if got := micros(tc.in); got != tc.want {
+			t.Errorf("micros(%v) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
