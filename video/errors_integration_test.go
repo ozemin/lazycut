@@ -10,7 +10,8 @@ import (
 )
 
 func TestToolErrorsIncludeStderr(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing.mp4")
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.mp4")
 	const want = "No such file or directory"
 
 	if _, err := GetVideoProperties(missing); err == nil || !strings.Contains(err.Error(), want) {
@@ -19,7 +20,7 @@ func TestToolErrorsIncludeStderr(t *testing.T) {
 
 	_, err := ExportWithProgress(ExportOptions{
 		Input:    missing,
-		Output:   filepath.Join(t.TempDir(), "out.mp4"),
+		Output:   filepath.Join(dir, "out.mp4"),
 		OutPoint: time.Second,
 	}, make(chan float64, 1000))
 	if err == nil || !strings.Contains(err.Error(), want) {
