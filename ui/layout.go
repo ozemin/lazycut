@@ -5,7 +5,7 @@ const (
 	minPanelHeight       = 5
 	horizontalOverhead   = 6
 	verticalOverhead     = 2
-	timelineFixedHeight  = 7
+	timelineFixedHeight  = 9
 	propertiesLineHeight = 1
 )
 

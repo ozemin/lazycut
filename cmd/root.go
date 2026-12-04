@@ -64,6 +64,7 @@ Keyboard Shortcuts:
 		if err := player.Validate(); err != nil {
 			return fmt.Errorf("cannot open %s: %w", videoPath, err)
 		}
+		player.StartWaveform()
 
 		m := ui.NewModel(player)
 

@@ -110,6 +110,10 @@ type Player struct {
 
 	audioPlayer *AudioPlayer
 
+	waveform       []float32
+	waveformState  WaveformState
+	waveformCancel context.CancelFunc
+
 	Trim     TrimState
 	Sections []Section
 }
@@ -308,9 +312,13 @@ func (p *Player) Close() {
 	p.mu.Lock()
 	s := p.session
 	p.session = nil
+	cancelWaveform := p.waveformCancel
 	p.mu.Unlock()
 	if s != nil {
 		s.cancel()
+	}
+	if cancelWaveform != nil {
+		cancelWaveform()
 	}
 	p.audioPlayer.Stop()
 }
