@@ -62,7 +62,7 @@ func NewFrameStream(parent context.Context, path string, start time.Duration, te
 
 	ctx, cancel := context.WithCancel(parent)
 
-	filter := fmt.Sprintf("scale=%d:%d:flags=fast_bilinear,fps=%d", pixW, pixH, fps)
+	filter := fmt.Sprintf("fps=%d,scale=%d:%d:flags=fast_bilinear", fps, pixW, pixH)
 
 	args := []string{
 		"-ss", micros(start),
