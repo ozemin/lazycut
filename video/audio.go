@@ -90,13 +90,22 @@ func (a *AudioPlayer) Start(position time.Duration) clock {
 	return newAudioClock(position, func() time.Duration {
 		frames := (src.read.Load() - int64(player.BufferedSize())) / audioFrameBytes
 		return time.Duration(frames) * time.Second / audioSampleRate
-	}, time.Now)
+	}, time.Now, func() { a.stopPlayer(player) })
 }
 
 func (a *AudioPlayer) Stop() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.stopLocked()
+}
+
+// A stalled device loses its sound: if it recovered, it would play out of step with the picture.
+func (a *AudioPlayer) stopPlayer(player *oto.Player) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.player == player {
+		a.stopLocked()
+	}
 }
 
 // Killing ffmpeg first ends the pipe read the player may be blocked in, so

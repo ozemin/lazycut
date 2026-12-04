@@ -14,7 +14,7 @@ func (f *fakeTime) advance(d time.Duration) { f.t = f.t.Add(d) }
 func TestAudioClockFollowsPlayedAudio(t *testing.T) {
 	ft := &fakeTime{t: time.Unix(0, 0)}
 	played := time.Duration(0)
-	c := newAudioClock(5*time.Second, func() time.Duration { return played }, ft.now)
+	c := newAudioClock(5*time.Second, func() time.Duration { return played }, ft.now, func() {})
 
 	if got := c.Now(); got != 5*time.Second {
 		t.Fatalf("before any audio: %v, want 5s", got)
@@ -34,7 +34,8 @@ func TestAudioClockFollowsPlayedAudio(t *testing.T) {
 func TestAudioClockFallsBackToWallClockWhenAudioStalls(t *testing.T) {
 	ft := &fakeTime{t: time.Unix(0, 0)}
 	played := 200 * time.Millisecond
-	c := newAudioClock(0, func() time.Duration { return played }, ft.now)
+	stalls := 0
+	c := newAudioClock(0, func() time.Duration { return played }, ft.now, func() { stalls++ })
 	c.Now()
 
 	ft.advance(audioStallTimeout)
@@ -44,6 +45,20 @@ func TestAudioClockFallsBackToWallClockWhenAudioStalls(t *testing.T) {
 	ft.advance(300 * time.Millisecond)
 	if got := c.Now(); got != 500*time.Millisecond {
 		t.Fatalf("300ms after the stall: %v, want 500ms on the wall clock", got)
+	}
+	if stalls != 1 {
+		t.Fatalf("onStall called %d times, want once", stalls)
+	}
+}
+
+func TestSessionClockHoldsUntilStarted(t *testing.T) {
+	c := &sessionClock{at: 3 * time.Second}
+	if got := c.Now(); got != 3*time.Second {
+		t.Fatalf("before start: %v, want 3s", got)
+	}
+	c.start(newWallClock(5 * time.Second))
+	if got := c.Now(); got < 5*time.Second {
+		t.Fatalf("after start: %v, want the started clock's 5s or later", got)
 	}
 }
 

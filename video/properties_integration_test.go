@@ -53,14 +53,7 @@ func TestRotatedVideoReportsDisplaySize(t *testing.T) {
 }
 
 func TestDurationIsTheVideoStreamsWhenAudioRunsLonger(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "longaudio.mp4")
-	if out, err := exec.Command("ffmpeg", "-y", "-v", "error",
-		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=5",
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6",
-		"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", path).CombinedOutput(); err != nil {
-		t.Fatalf("ffmpeg: %v\n%s", err, out)
-	}
-	props, err := GetVideoProperties(path)
+	props, err := GetVideoProperties(longAudioVideo(t))
 	if err != nil {
 		t.Fatal(err)
 	}

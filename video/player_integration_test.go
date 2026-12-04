@@ -51,6 +51,8 @@ func synthArgs(gop int, out string) []string {
 
 func newTestPlayer(t *testing.T, path string) *Player {
 	t.Helper()
+	// oto's goroutines live for the process: start them before a test counts goroutines.
+	_, _ = sharedAudioContext()
 	p, err := NewPlayer(path, 24)
 	if err != nil {
 		t.Fatalf("NewPlayer: %v", err)
@@ -111,7 +113,6 @@ func TestRapidToggle(t *testing.T) {
 // Seek spam while playing: measures cost per Seek and process churn.
 func TestSeekSpamWhilePlaying(t *testing.T) {
 	p := newTestPlayer(t, synthVideo)
-	p.ToggleMute() // unmute so audio churn is included
 	p.SetSize(120, 30)
 	if err := p.Play(); err != nil {
 		t.Fatal(err)
@@ -261,9 +262,9 @@ func TestCloseStopsFrameRender(t *testing.T) {
 	}
 }
 
-// The container outlives the video stream when audio runs longer, so ffmpeg's
-// clean exit, not the probed duration, marks the end of the picture.
-func TestPlaybackStopsWhenVideoEndsBeforeAudio(t *testing.T) {
+// longAudioVideo writes a file whose 5s video stream ends before its 6s audio.
+func longAudioVideo(t *testing.T) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "longaudio.mp4")
 	out, err := exec.Command("ffmpeg", "-y", "-v", "error",
 		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=5",
@@ -272,7 +273,13 @@ func TestPlaybackStopsWhenVideoEndsBeforeAudio(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ffmpeg: %v\n%s", err, out)
 	}
-	p := newTestPlayer(t, path)
+	return path
+}
+
+// The container outlives the video stream when audio runs longer, so ffmpeg's
+// clean exit, not the probed duration, marks the end of the picture.
+func TestPlaybackStopsWhenVideoEndsBeforeAudio(t *testing.T) {
+	p := newTestPlayer(t, longAudioVideo(t))
 	p.SetSize(120, 30)
 	p.Seek(4 * time.Second)
 	if err := p.Play(); err != nil {

@@ -37,16 +37,22 @@ type session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	frames chan bufferedFrame
-	clock  clock // guarded by Player.mu; nil until the preroll ends
+	clock  *sessionClock
 }
 
-func newSession() *session {
+func newSession(start time.Duration) *session {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &session{
 		ctx:    ctx,
 		cancel: cancel,
 		frames: make(chan bufferedFrame, frameBufferSize),
+		clock:  &sessionClock{at: start},
 	}
+}
+
+// late reports whether the clock has passed the frame at pos.
+func (s *session) late(pos, frameInterval time.Duration) bool {
+	return s.clock.Now() >= pos+frameInterval
 }
 
 type frameRequest struct {
@@ -165,9 +171,6 @@ func NewPlayer(path string, previewFPS int) (*Player, error) {
 		previewFPS = 24
 	}
 
-	// Open the device now rather than on the first Play, which starts the sound under mu.
-	_, _ = sharedAudioContext()
-
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Player{
 		ctx:         ctx,
@@ -209,7 +212,7 @@ func (p *Player) Play() error {
 	p.shownGen = p.frameGen
 	p.frameInterval = time.Second / time.Duration(p.previewFPS)
 	prev := p.session
-	s := newSession()
+	s := newSession(p.position)
 	p.session = s
 	p.mu.Unlock()
 
@@ -278,7 +281,7 @@ func (p *Player) Seek(position time.Duration) {
 	playing := p.playing
 	var prev, s *session
 	if playing {
-		prev, s = p.session, newSession()
+		prev, s = p.session, newSession(position)
 		p.session = s
 	}
 	p.mu.Unlock()
@@ -389,7 +392,6 @@ func (p *Player) renderLoop(s *session) {
 		width := p.width
 		height := p.height
 		frameInterval := p.frameInterval
-		clk := s.clock
 		p.mu.Unlock()
 
 		if width <= 0 || height <= 0 {
@@ -437,7 +439,7 @@ func (p *Player) renderLoop(s *session) {
 		failures = 0
 
 		// chafa is the slow step: a frame the clock has already passed is not worth drawing.
-		if clk != nil && clk.Now() >= renderPos+frameInterval {
+		if s.late(renderPos, frameInterval) {
 			renderPos += frameInterval
 			continue
 		}
@@ -502,6 +504,9 @@ func (p *Player) displayLoop(s *session) {
 	frameInterval := p.frameInterval
 	p.mu.Unlock()
 
+	// Opening the device can take ~100 ms: do it while the first frame renders, not under mu in startClock.
+	_, _ = p.audioPlayer.context()
+
 	var item bufferedFrame
 	have := false
 	select {
@@ -516,8 +521,7 @@ func (p *Player) displayLoop(s *session) {
 		return
 	}
 
-	clk := p.startClock(s)
-	if clk == nil {
+	if !p.startClock(s) {
 		return
 	}
 
@@ -536,13 +540,11 @@ func (p *Player) displayLoop(s *session) {
 		}
 		have = false
 
-		closed := false
 	catchUp:
-		for clk.Now() >= item.pos+frameInterval {
+		for s.late(item.pos, frameInterval) {
 			select {
 			case f, ok := <-s.frames:
 				if !ok {
-					closed = true
 					break catchUp
 				}
 				item = f
@@ -551,7 +553,7 @@ func (p *Player) displayLoop(s *session) {
 			}
 		}
 
-		if wait := item.pos - clk.Now(); wait > 0 {
+		if wait := item.pos - s.clock.Now(); wait > 0 {
 			select {
 			case <-time.After(wait):
 			case <-s.ctx.Done():
@@ -571,24 +573,20 @@ func (p *Player) displayLoop(s *session) {
 		if !live {
 			return
 		}
-		if closed {
-			p.stopPlayback(s)
-			return
-		}
 	}
 }
 
-// startClock starts the sound at the current position and returns the clock
-// that drives the picture, or nil if a Pause or Seek retired the session.
+// startClock starts the sound at the current position and hands its clock to the
+// session, unless a Pause or Seek retired it.
 // Starting under mu means a Pause or Seek that follows will stop this sound.
-func (p *Player) startClock(s *session) clock {
+func (p *Player) startClock(s *session) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.session != s || !p.playing {
-		return nil
+		return false
 	}
-	s.clock = p.audioPlayer.Start(p.position)
-	return s.clock
+	s.clock.start(p.audioPlayer.Start(p.position))
+	return true
 }
 
 // requestFrame keeps ffmpeg+chafa off the caller's (UI) goroutine. One worker

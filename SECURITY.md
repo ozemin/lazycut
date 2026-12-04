@@ -17,7 +17,7 @@ issue. You can expect an initial response within 7 days.
 ## Scope
 
 lazycut is a local terminal application that invokes `ffmpeg`, `ffprobe`,
-`ffplay`, and `chafa` as subprocesses on files the user selects. It opens no
+and `chafa` as subprocesses on files the user selects. It opens no
 network listeners and runs no remote code.
 
 **In scope**

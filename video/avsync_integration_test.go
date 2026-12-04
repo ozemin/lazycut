@@ -68,8 +68,8 @@ func TestPictureFollowsTheClock(t *testing.T) {
 		p.mu.Lock()
 		clk, pos := p.session.clock, p.position
 		p.mu.Unlock()
-		if clk == nil {
-			t.Fatal("no clock 1s after Play")
+		if clk.clk.Load() == nil {
+			t.Fatal("clock not started 1s after Play")
 		}
 		worst = max(worst, (clk.Now() - pos).Abs())
 		time.Sleep(20 * time.Millisecond)
