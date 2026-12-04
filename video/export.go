@@ -2,6 +2,7 @@ package video
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 )
+
+const ffmpegCancelGrace = 5 * time.Second
 
 type MultiExportOptions struct {
 	Input       string
@@ -21,7 +24,7 @@ type MultiExportOptions struct {
 }
 
 // ExportSeparate exports each section as a numbered individual file.
-func ExportSeparate(opts MultiExportOptions, progress chan<- float64) ([]string, error) {
+func ExportSeparate(ctx context.Context, opts MultiExportOptions, progress chan<- float64) ([]string, error) {
 	defer close(progress)
 
 	total := len(opts.Sections)
@@ -61,7 +64,7 @@ func ExportSeparate(opts MultiExportOptions, progress chan<- float64) ([]string,
 			Width:       opts.Width,
 			Height:      opts.Height,
 		}
-		out, err := ExportWithProgress(singleOpts, sectionProgress)
+		out, err := ExportWithProgress(ctx, singleOpts, sectionProgress)
 		<-done // wait for goroutine to finish forwarding before continuing
 		if err != nil {
 			return outputs, fmt.Errorf("section %d: %w", i+1, err)
@@ -76,7 +79,7 @@ func ExportSeparate(opts MultiExportOptions, progress chan<- float64) ([]string,
 // pass. Stream-copied sections cannot be joined: each starts at the keyframe
 // before its in point, and the concat demuxer keeps that pre-roll, so sections
 // overlap.
-func ExportConcatenated(opts MultiExportOptions, progress chan<- float64) (string, error) {
+func ExportConcatenated(ctx context.Context, opts MultiExportOptions, progress chan<- float64) (string, error) {
 	defer close(progress)
 
 	if len(opts.Sections) == 0 {
@@ -144,7 +147,7 @@ func ExportConcatenated(opts MultiExportOptions, progress chan<- float64) (strin
 	}
 	args = append(args, "-progress", "pipe:2", output)
 
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := ffmpegCommand(ctx, args...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return "", fmt.Errorf("failed to get stderr pipe: %w", err)
@@ -169,11 +172,22 @@ func ExportConcatenated(opts MultiExportOptions, progress chan<- float64) (strin
 	}
 
 	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			_ = os.Remove(output)
+			return "", ctx.Err()
+		}
 		return "", fmt.Errorf("concat failed: %w", err)
 	}
 
 	progress <- 1.0
 	return output, nil
+}
+
+func ffmpegCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = ffmpegCancelGrace
+	return cmd
 }
 
 func hasAudioStream(path string) (bool, error) {
@@ -260,7 +274,7 @@ func BuildFFmpegCommand(opts ExportOptions) string {
 	return strings.Join(args, " ")
 }
 
-func ExportWithProgress(opts ExportOptions, progress chan<- float64) (string, error) {
+func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<- float64) (string, error) {
 	defer close(progress)
 
 	output := opts.Output
@@ -298,7 +312,7 @@ func ExportWithProgress(opts ExportOptions, progress chan<- float64) (string, er
 
 	args = append(args, output)
 
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := ffmpegCommand(ctx, args...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return "", fmt.Errorf("failed to get stderr pipe: %w", err)
@@ -324,6 +338,10 @@ func ExportWithProgress(opts ExportOptions, progress chan<- float64) (string, er
 	}
 
 	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			_ = os.Remove(output)
+			return "", ctx.Err()
+		}
 		return "", fmt.Errorf("ffmpeg failed: %w", err)
 	}
 

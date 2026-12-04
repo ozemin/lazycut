@@ -3,6 +3,7 @@
 package video
 
 import (
+	"context"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,7 @@ func TestRotatedVideoReportsDisplaySize(t *testing.T) {
 		t.Fatalf("size = %dx%d, want 360x640", props.Width, props.Height)
 	}
 
-	out, err := ExportWithProgress(ExportOptions{
+	out, err := ExportWithProgress(context.Background(), ExportOptions{
 		Input:       rotated,
 		Output:      filepath.Join(dir, "out.mp4"),
 		OutPoint:    500 * time.Millisecond,
