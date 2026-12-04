@@ -45,6 +45,11 @@ func newSession() *session {
 	}
 }
 
+type frameRequest struct {
+	pos           time.Duration
+	width, height int
+}
+
 type Section struct {
 	In  time.Duration
 	Out time.Duration
@@ -105,6 +110,9 @@ type Player struct {
 	currentFrame  string
 	session       *session
 	frameInterval time.Duration
+
+	pendingFrame    *frameRequest
+	frameWorkerBusy bool
 
 	cache *FrameCache
 
@@ -169,7 +177,7 @@ func (p *Player) SetSize(width, height int) {
 	p.mu.Unlock()
 
 	if !playing && width > 0 && height > 0 && (width != oldWidth || height != oldHeight) {
-		p.renderFrameCached(pos, width, height)
+		p.requestFrame(pos, width, height)
 	}
 }
 
@@ -217,7 +225,7 @@ func (p *Player) Pause() {
 	p.audioPlayer.Stop()
 
 	if width > 0 && height > 0 {
-		p.renderFrameCached(pos, width, height)
+		p.requestFrame(pos, width, height)
 	}
 }
 
@@ -274,7 +282,7 @@ func (p *Player) Seek(position time.Duration) {
 	}
 
 	if width > 0 && height > 0 {
-		p.renderFrameCached(position, width, height)
+		p.requestFrame(position, width, height)
 	}
 }
 
@@ -508,21 +516,52 @@ func (p *Player) displayLoop(s *session) {
 	}
 }
 
-func (p *Player) renderFrameCached(position time.Duration, width, height int) {
-	if frame, ok := p.cache.Get(position, width, height); ok {
+// requestFrame keeps ffmpeg+chafa off the caller's (UI) goroutine. One worker
+// renders at a time; requests that arrive meanwhile collapse into the latest.
+func (p *Player) requestFrame(position time.Duration, width, height int) {
+	p.mu.Lock()
+	p.pendingFrame = &frameRequest{pos: position, width: width, height: height}
+	busy := p.frameWorkerBusy
+	p.frameWorkerBusy = true
+	p.mu.Unlock()
+
+	if !busy {
+		go p.frameWorker()
+	}
+}
+
+func (p *Player) frameWorker() {
+	for {
 		p.mu.Lock()
-		p.currentFrame = frame
+		req := p.pendingFrame
+		p.pendingFrame = nil
+		if req == nil {
+			p.frameWorkerBusy = false
+			p.mu.Unlock()
+			return
+		}
 		p.mu.Unlock()
-		return
+
+		p.renderFrameCached(req.pos, req.width, req.height)
+	}
+}
+
+// Playback owns currentFrame while playing, so a still that finishes after Play is dropped.
+func (p *Player) renderFrameCached(position time.Duration, width, height int) {
+	frame, ok := p.cache.Get(position, width, height)
+	if !ok {
+		var err error
+		frame, err = p.renderFrame(position, width, height)
+		if err != nil {
+			return
+		}
+		p.cache.Put(position, width, height, frame)
 	}
 
-	frame, err := p.renderFrame(position, width, height)
-	if err != nil {
-		return
-	}
-	p.cache.Put(position, width, height, frame)
 	p.mu.Lock()
-	p.currentFrame = frame
+	if !p.playing {
+		p.currentFrame = frame
+	}
 	p.mu.Unlock()
 }
 
