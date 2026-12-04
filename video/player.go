@@ -45,6 +45,12 @@ func newSession() *session {
 	}
 }
 
+type frameRequest struct {
+	gen           uint64
+	pos           time.Duration
+	width, height int
+}
+
 type Section struct {
 	In  time.Duration
 	Out time.Duration
@@ -106,6 +112,15 @@ type Player struct {
 	session       *session
 	frameInterval time.Duration
 
+	// Scoped to the Player's lifetime, not to any caller: Close cancels it.
+	ctx             context.Context
+	cancel          context.CancelFunc
+	pendingFrame    *frameRequest
+	frameGen        uint64
+	shownGen        uint64
+	frameWorkerBusy bool
+	frameWorker     sync.WaitGroup
+
 	cache *FrameCache
 
 	audioPlayer *AudioPlayer
@@ -146,7 +161,10 @@ func NewPlayer(path string, previewFPS int) (*Player, error) {
 		previewFPS = 24
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Player{
+		ctx:         ctx,
+		cancel:      cancel,
 		path:        path,
 		duration:    props.Duration,
 		position:    0,
@@ -169,7 +187,7 @@ func (p *Player) SetSize(width, height int) {
 	p.mu.Unlock()
 
 	if !playing && width > 0 && height > 0 && (width != oldWidth || height != oldHeight) {
-		p.renderFrameCached(pos, width, height)
+		p.requestFrame(pos, width, height)
 	}
 }
 
@@ -180,6 +198,8 @@ func (p *Player) Play() error {
 		return nil
 	}
 	p.playing = true
+	p.pendingFrame = nil
+	p.shownGen = p.frameGen
 	p.frameInterval = time.Second / time.Duration(p.previewFPS)
 	pos := p.position
 	prev := p.session
@@ -217,7 +237,7 @@ func (p *Player) Pause() {
 	p.audioPlayer.Stop()
 
 	if width > 0 && height > 0 {
-		p.renderFrameCached(pos, width, height)
+		p.requestFrame(pos, width, height)
 	}
 }
 
@@ -274,7 +294,7 @@ func (p *Player) Seek(position time.Duration) {
 	}
 
 	if width > 0 && height > 0 {
-		p.renderFrameCached(position, width, height)
+		p.requestFrame(position, width, height)
 	}
 }
 
@@ -308,6 +328,8 @@ func (p *Player) CurrentFrame() string {
 }
 
 func (p *Player) Close() {
+	// Cancel before Pause, or Pause would queue a still frame nobody will see.
+	p.cancel()
 	p.Pause()
 	p.mu.Lock()
 	s := p.session
@@ -321,6 +343,7 @@ func (p *Player) Close() {
 		cancelWaveform()
 	}
 	p.audioPlayer.Stop()
+	p.frameWorker.Wait()
 }
 
 func (p *Player) ToggleMute() {
@@ -409,7 +432,7 @@ func (p *Player) renderLoop(s *session) {
 		failures = 0
 
 		pixW, pixH := currentStream.PixelDimensions()
-		frame, err := p.renderFrameFromPixels(frameBytes, pixW, pixH, width, height)
+		frame, err := p.renderFrameFromPixels(s.ctx, frameBytes, pixW, pixH, width, height)
 		if err != nil {
 			renderPos += frameInterval
 			continue
@@ -508,28 +531,68 @@ func (p *Player) displayLoop(s *session) {
 	}
 }
 
-func (p *Player) renderFrameCached(position time.Duration, width, height int) {
-	if frame, ok := p.cache.Get(position, width, height); ok {
-		p.mu.Lock()
-		p.currentFrame = frame
-		p.mu.Unlock()
-		return
-	}
-
-	frame, err := p.renderFrame(position, width, height)
-	if err != nil {
-		return
-	}
-	p.cache.Put(position, width, height, frame)
+// requestFrame keeps ffmpeg+chafa off the caller's (UI) goroutine. One worker
+// renders at a time; requests that arrive meanwhile collapse into the latest.
+func (p *Player) requestFrame(position time.Duration, width, height int) {
+	frame, cached := p.cache.Get(position, width, height)
 	p.mu.Lock()
-	p.currentFrame = frame
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	if p.ctx.Err() != nil {
+		return
+	}
+	p.frameGen++
+	if cached {
+		p.pendingFrame = nil
+		p.showStill(p.frameGen, frame)
+		return
+	}
+	p.pendingFrame = &frameRequest{gen: p.frameGen, pos: position, width: width, height: height}
+	if !p.frameWorkerBusy {
+		p.frameWorkerBusy = true
+		// Add under mu after the ctx check, so Close's Wait cannot miss a worker.
+		p.frameWorker.Add(1)
+		go p.renderPendingFrames()
+	}
 }
 
-func (p *Player) renderFrame(position time.Duration, width, height int) (string, error) {
+func (p *Player) renderPendingFrames() {
+	defer p.frameWorker.Done()
+	for {
+		p.mu.Lock()
+		req := p.pendingFrame
+		p.pendingFrame = nil
+		if req == nil {
+			p.frameWorkerBusy = false
+			p.mu.Unlock()
+			return
+		}
+		p.mu.Unlock()
+
+		frame, err := p.renderFrame(p.ctx, req.pos, req.width, req.height)
+		if err != nil {
+			continue
+		}
+		p.cache.Put(req.pos, req.width, req.height, frame)
+
+		p.mu.Lock()
+		p.showStill(req.gen, frame)
+		p.mu.Unlock()
+	}
+}
+
+// Caller holds mu. Playback owns currentFrame, and Play marks every earlier
+// request stale, as does a newer still already on screen.
+func (p *Player) showStill(gen uint64, frame string) {
+	if !p.playing && gen > p.shownGen {
+		p.currentFrame = frame
+		p.shownGen = gen
+	}
+}
+
+func (p *Player) renderFrame(ctx context.Context, position time.Duration, width, height int) (string, error) {
 	pixW, pixH := computePixelDimensions(width, height, p.properties.Width, p.properties.Height)
 
-	ffmpegCmd := exec.Command("ffmpeg",
+	ffmpegCmd := exec.CommandContext(ctx, "ffmpeg",
 		"-ss", micros(position),
 		"-i", p.path,
 		"-vf", fmt.Sprintf("scale=%d:%d:flags=fast_bilinear", pixW, pixH),
@@ -546,9 +609,9 @@ func (p *Player) renderFrame(position time.Duration, width, height int) (string,
 		return "", err
 	}
 
-	return p.renderFrameFromPixels(pixelData.Bytes(), pixW, pixH, width, height)
+	return p.renderFrameFromPixels(ctx, pixelData.Bytes(), pixW, pixH, width, height)
 }
 
-func (p *Player) renderFrameFromPixels(pixels []byte, pixW, pixH, termW, termH int) (string, error) {
-	return renderChafa(pixels, pixW, pixH, termW, termH)
+func (p *Player) renderFrameFromPixels(ctx context.Context, pixels []byte, pixW, pixH, termW, termH int) (string, error) {
+	return renderChafa(ctx, pixels, pixW, pixH, termW, termH)
 }

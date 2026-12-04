@@ -3,6 +3,7 @@
 package video
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestToolErrorsIncludeStderr(t *testing.T) {
 		t.Errorf("GetVideoProperties error = %v, want it to contain %q", err, want)
 	}
 
-	_, err := ExportWithProgress(ExportOptions{
+	_, err := ExportWithProgress(context.Background(), ExportOptions{
 		Input:    missing,
 		Output:   filepath.Join(dir, "out.mp4"),
 		OutPoint: time.Second,
@@ -30,7 +31,7 @@ func TestToolErrorsIncludeStderr(t *testing.T) {
 
 func TestExportReportsProgressFromFFmpeg(t *testing.T) {
 	progress := make(chan float64, 1000)
-	if _, err := ExportWithProgress(ExportOptions{
+	if _, err := ExportWithProgress(context.Background(), ExportOptions{
 		Input:    synthVideo,
 		Output:   filepath.Join(t.TempDir(), "out.mp4"),
 		OutPoint: time.Second,

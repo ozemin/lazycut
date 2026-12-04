@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -55,6 +57,7 @@ type Model struct {
 	exporting          bool
 	exportProgress     float64
 	exportProgressChan <-chan float64
+	exportCancel       context.CancelFunc
 
 	showHelpModal bool
 	undoStack     []trimSnapshot
@@ -124,9 +127,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.showExportModal = false
 		m.exportProgress = 0
 		m.exportProgressChan = nil
-		if msg.Err != nil {
+		m.exportCancel()
+		switch {
+		case errors.Is(msg.Err, context.Canceled):
+			m.exportStatus = "Export cancelled"
+		case msg.Err != nil:
 			m.exportStatus = "Export failed: " + msg.Err.Error()
-		} else {
+		default:
 			m.exportStatus = "Exported: " + msg.Output
 		}
 		return m, nil
@@ -399,8 +406,10 @@ func (m Model) handleExportModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.Type {
-	case tea.KeyEsc:
-		if !m.exporting {
+	case tea.KeyEsc, tea.KeyCtrlC:
+		if m.exporting {
+			m.exportCancel()
+		} else {
 			m.showExportModal = false
 		}
 		return m, nil
@@ -413,6 +422,8 @@ func (m Model) handleExportModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.exportProgress = 0
 		progressChan := make(chan float64, 100)
 		m.exportProgressChan = progressChan
+		ctx, cancel := context.WithCancel(context.Background())
+		m.exportCancel = cancel
 		props := m.player.Properties()
 
 		if !isMulti {
@@ -425,7 +436,7 @@ func (m Model) handleExportModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				Width:       props.Width,
 				Height:      props.Height,
 			}
-			return m, startExportWithChan(opts, progressChan)
+			return m, startExportWithChan(ctx, opts, progressChan)
 		}
 
 		multiOpts := video.MultiExportOptions{
@@ -437,9 +448,9 @@ func (m Model) handleExportModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			Height:      props.Height,
 		}
 		if m.exportMode == 0 {
-			return m, startMultiExportSeparate(multiOpts, progressChan)
+			return m, startMultiExportSeparate(ctx, multiOpts, progressChan)
 		}
-		return m, startMultiExportConcatenated(multiOpts, progressChan)
+		return m, startMultiExportConcatenated(ctx, multiOpts, progressChan)
 
 	case tea.KeyUp, tea.KeyShiftTab:
 		if m.exportFocusField > 0 {
@@ -561,20 +572,20 @@ func (m Model) renderHelpModal() string {
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, modal)
 }
 
-func startExportWithChan(opts video.ExportOptions, progressChan chan float64) tea.Cmd {
+func startExportWithChan(ctx context.Context, opts video.ExportOptions, progressChan chan float64) tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
-			output, err := video.ExportWithProgress(opts, progressChan)
+			output, err := video.ExportWithProgress(ctx, opts, progressChan)
 			return ExportDoneMsg{Output: output, Err: err}
 		},
 		listenProgress(progressChan),
 	)
 }
 
-func startMultiExportSeparate(opts video.MultiExportOptions, progressChan chan float64) tea.Cmd {
+func startMultiExportSeparate(ctx context.Context, opts video.MultiExportOptions, progressChan chan float64) tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
-			outputs, err := video.ExportSeparate(opts, progressChan)
+			outputs, err := video.ExportSeparate(ctx, opts, progressChan)
 			output := strings.Join(outputs, ", ")
 			return ExportDoneMsg{Output: output, Err: err}
 		},
@@ -582,10 +593,10 @@ func startMultiExportSeparate(opts video.MultiExportOptions, progressChan chan f
 	)
 }
 
-func startMultiExportConcatenated(opts video.MultiExportOptions, progressChan chan float64) tea.Cmd {
+func startMultiExportConcatenated(ctx context.Context, opts video.MultiExportOptions, progressChan chan float64) tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
-			output, err := video.ExportConcatenated(opts, progressChan)
+			output, err := video.ExportConcatenated(ctx, opts, progressChan)
 			return ExportDoneMsg{Output: output, Err: err}
 		},
 		listenProgress(progressChan),
