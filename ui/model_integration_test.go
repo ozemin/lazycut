@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,20 +53,26 @@ func TestUpdateWithZeroFPS(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
 }
 
-// ctrl+c inside the export modal is swallowed by the default branch.
-func TestExportModalSwallowsCtrlC(t *testing.T) {
+func TestExportModalKeysCancelExport(t *testing.T) {
 	path := synth(t, "v.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast")
 	player, err := video.NewPlayer(path, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer player.Close()
-	m := NewModel(player)
-	m.showExportModal = true
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
-	t.Logf("cmd returned for ctrl+c in export modal: %v (nil means ignored)", cmd != nil)
-	if cmd != nil {
-		t.Errorf("expected ctrl+c to be swallowed (documenting current behaviour)")
+	for _, key := range []tea.KeyType{tea.KeyEsc, tea.KeyCtrlC} {
+		t.Run(key.String(), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			m := NewModel(player)
+			m.showExportModal = true
+			m.exporting = true
+			m.exportCancel = cancel
+			m.Update(tea.KeyMsg{Type: key})
+			if ctx.Err() == nil {
+				t.Error("export was not cancelled")
+			}
+		})
 	}
 }
 

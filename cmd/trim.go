@@ -54,7 +54,7 @@ Examples:
 		}
 
 		go func() {
-			_, err := video.ExportWithProgress(opts, progress)
+			_, err := video.ExportWithProgress(cmd.Context(), opts, progress)
 			done <- err
 		}()
 

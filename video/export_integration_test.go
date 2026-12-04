@@ -3,7 +3,10 @@
 package video
 
 import (
+	"context"
+	"errors"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -42,7 +45,7 @@ func TestExportConcatenatedIsFrameAccurate(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			progress := make(chan float64, 1000)
-			out, err := ExportConcatenated(MultiExportOptions{
+			out, err := ExportConcatenated(context.Background(), MultiExportOptions{
 				Input:       tc.input,
 				Output:      filepath.Join(t.TempDir(), "out.mp4"),
 				Sections:    sections,
@@ -84,4 +87,59 @@ func ffprobeValue(t *testing.T, path, stream, entries string, extra ...string) s
 		t.Fatalf("ffprobe %v: %v", args, err)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func TestExportCancelRemovesPartialOutput(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(context.Context, MultiExportOptions, chan float64) error
+	}{
+		{"single", func(ctx context.Context, o MultiExportOptions, p chan float64) error {
+			_, err := ExportWithProgress(ctx, ExportOptions{
+				Input: o.Input, Output: o.Output, OutPoint: o.Sections[0].Out,
+				AspectRatio: o.AspectRatio, Width: o.Width, Height: o.Height,
+			}, p)
+			return err
+		}},
+		{"separate", func(ctx context.Context, o MultiExportOptions, p chan float64) error {
+			_, err := ExportSeparate(ctx, o, p)
+			return err
+		}},
+		{"concatenated", func(ctx context.Context, o MultiExportOptions, p chan float64) error {
+			_, err := ExportConcatenated(ctx, o, p)
+			return err
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			opts := MultiExportOptions{
+				Input: synthVideo, Output: filepath.Join(dir, "out.mp4"),
+				Sections:    []Section{{In: 0, Out: 30 * time.Second}},
+				AspectRatio: Aspect1x1, Width: 640, Height: 360,
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			progress := make(chan float64, 1000)
+			done := make(chan error, 1)
+			go func() { done <- tc.run(ctx, opts, progress) }()
+
+			<-progress
+			cancel()
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("err = %v, want context.Canceled", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("export did not stop after cancel")
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("partial output left behind: %v", entries)
+			}
+		})
+	}
 }
