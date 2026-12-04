@@ -46,6 +46,7 @@ func newSession() *session {
 }
 
 type frameRequest struct {
+	gen           uint64
 	pos           time.Duration
 	width, height int
 }
@@ -115,6 +116,8 @@ type Player struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	pendingFrame    *frameRequest
+	frameGen        uint64
+	shownGen        uint64
 	frameWorkerBusy bool
 	frameWorker     sync.WaitGroup
 
@@ -195,6 +198,8 @@ func (p *Player) Play() error {
 		return nil
 	}
 	p.playing = true
+	p.pendingFrame = nil
+	p.shownGen = p.frameGen
 	p.frameInterval = time.Second / time.Duration(p.previewFPS)
 	pos := p.position
 	prev := p.session
@@ -529,12 +534,19 @@ func (p *Player) displayLoop(s *session) {
 // requestFrame keeps ffmpeg+chafa off the caller's (UI) goroutine. One worker
 // renders at a time; requests that arrive meanwhile collapse into the latest.
 func (p *Player) requestFrame(position time.Duration, width, height int) {
+	frame, cached := p.cache.Get(position, width, height)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ctx.Err() != nil {
 		return
 	}
-	p.pendingFrame = &frameRequest{pos: position, width: width, height: height}
+	p.frameGen++
+	if cached {
+		p.pendingFrame = nil
+		p.showStill(p.frameGen, frame)
+		return
+	}
+	p.pendingFrame = &frameRequest{gen: p.frameGen, pos: position, width: width, height: height}
 	if !p.frameWorkerBusy {
 		p.frameWorkerBusy = true
 		// Add under mu after the ctx check, so Close's Wait cannot miss a worker.
@@ -549,34 +561,32 @@ func (p *Player) renderPendingFrames() {
 		p.mu.Lock()
 		req := p.pendingFrame
 		p.pendingFrame = nil
-		if req == nil || p.ctx.Err() != nil {
+		if req == nil {
 			p.frameWorkerBusy = false
 			p.mu.Unlock()
 			return
 		}
 		p.mu.Unlock()
 
-		p.renderFrameCached(p.ctx, req.pos, req.width, req.height)
+		frame, err := p.renderFrame(p.ctx, req.pos, req.width, req.height)
+		if err != nil {
+			continue
+		}
+		p.cache.Put(req.pos, req.width, req.height, frame)
+
+		p.mu.Lock()
+		p.showStill(req.gen, frame)
+		p.mu.Unlock()
 	}
 }
 
-// Playback owns currentFrame while playing, so a still that finishes after Play is dropped.
-func (p *Player) renderFrameCached(ctx context.Context, position time.Duration, width, height int) {
-	frame, ok := p.cache.Get(position, width, height)
-	if !ok {
-		var err error
-		frame, err = p.renderFrame(ctx, position, width, height)
-		if err != nil {
-			return
-		}
-		p.cache.Put(position, width, height, frame)
-	}
-
-	p.mu.Lock()
-	if !p.playing {
+// Caller holds mu. Playback owns currentFrame, and Play marks every earlier
+// request stale, as does a newer still already on screen.
+func (p *Player) showStill(gen uint64, frame string) {
+	if !p.playing && gen > p.shownGen {
 		p.currentFrame = frame
+		p.shownGen = gen
 	}
-	p.mu.Unlock()
 }
 
 func (p *Player) renderFrame(ctx context.Context, position time.Duration, width, height int) (string, error) {
