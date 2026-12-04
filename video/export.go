@@ -72,13 +72,14 @@ func ExportSeparate(opts MultiExportOptions, progress chan<- float64) ([]string,
 	return outputs, nil
 }
 
-// ExportConcatenated exports all sections into a single concatenated file.
-// It uses a two-pass approach: export each section to a temp file, then concat.
+// ExportConcatenated re-encodes all sections into a single file in one ffmpeg
+// pass. Stream-copied sections cannot be joined: each starts at the keyframe
+// before its in point, and the concat demuxer keeps that pre-roll, so sections
+// overlap.
 func ExportConcatenated(opts MultiExportOptions, progress chan<- float64) (string, error) {
 	defer close(progress)
 
-	total := len(opts.Sections)
-	if total == 0 {
+	if len(opts.Sections) == 0 {
 		return "", fmt.Errorf("no sections to export")
 	}
 
@@ -86,62 +87,6 @@ func ExportConcatenated(opts MultiExportOptions, progress chan<- float64) (strin
 	if opts.Output != "" && filepath.Ext(opts.Output) != "" {
 		ext = filepath.Ext(opts.Output)
 	}
-
-	// Pass 1: export each section to a temp file (90% of progress)
-	var tempFiles []string
-	for i, sec := range opts.Sections {
-		tmpFile, err := os.CreateTemp("", fmt.Sprintf("lazycut_section_%03d_*%s", i+1, ext))
-		if err != nil {
-			cleanupFiles(tempFiles)
-			return "", fmt.Errorf("failed to create temp file: %w", err)
-		}
-		tmpPath := tmpFile.Name()
-		tmpFile.Close()
-		tempFiles = append(tempFiles, tmpPath)
-
-		sectionProgress := make(chan float64, 100)
-		done := make(chan struct{})
-		go func(ch <-chan float64, idx int) {
-			defer close(done)
-			for p := range ch {
-				combined := (float64(idx) + p) / float64(total) * 0.9
-				select {
-				case progress <- combined:
-				default:
-				}
-			}
-		}(sectionProgress, i)
-
-		singleOpts := ExportOptions{
-			Input:       opts.Input,
-			Output:      tmpPath,
-			InPoint:     sec.In,
-			OutPoint:    sec.Out,
-			AspectRatio: opts.AspectRatio,
-			Width:       opts.Width,
-			Height:      opts.Height,
-		}
-		_, err = ExportWithProgress(singleOpts, sectionProgress)
-		<-done
-		if err != nil {
-			cleanupFiles(tempFiles)
-			return "", fmt.Errorf("section %d: %w", i+1, err)
-		}
-	}
-
-	// Pass 2: write concat list and merge (final 10% of progress)
-	listFile, err := os.CreateTemp("", "lazycut_concat_*.txt")
-	if err != nil {
-		cleanupFiles(tempFiles)
-		return "", fmt.Errorf("failed to create concat list: %w", err)
-	}
-	listPath := listFile.Name()
-	defer os.Remove(listPath)
-
-	for _, f := range tempFiles {
-		fmt.Fprintf(listFile, "file '%s'\n", f)
-	}
-	listFile.Close()
 
 	output := opts.Output
 	if output == "" {
@@ -157,21 +102,87 @@ func ExportConcatenated(opts MultiExportOptions, progress chan<- float64) (strin
 		}
 	}
 
-	cmd := exec.Command("ffmpeg", "-y",
-		"-f", "concat",
-		"-safe", "0",
-		"-i", listPath,
-		"-c", "copy",
-		output,
-	)
-	if err := cmd.Run(); err != nil {
-		cleanupFiles(tempFiles)
+	hasAudio, err := hasAudioStream(opts.Input)
+	if err != nil {
+		return "", err
+	}
+
+	var filter, concatInputs strings.Builder
+	var total time.Duration
+	for i, sec := range opts.Sections {
+		start, end := sec.In.Seconds(), sec.Out.Seconds()
+		fmt.Fprintf(&filter, "[0:v]trim=start=%.6f:end=%.6f,setpts=PTS-STARTPTS[v%d];", start, end, i)
+		fmt.Fprintf(&concatInputs, "[v%d]", i)
+		if hasAudio {
+			fmt.Fprintf(&filter, "[0:a]atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS[a%d];", start, end, i)
+			fmt.Fprintf(&concatInputs, "[a%d]", i)
+		}
+		total += sec.Duration()
+	}
+
+	var cropFilter string
+	if opts.AspectRatio != AspectOriginal && opts.Width > 0 && opts.Height > 0 {
+		cropFilter = buildCropFilter(opts.Width, opts.Height, opts.AspectRatio)
+	}
+	videoOut := "[v]"
+	if cropFilter != "" {
+		videoOut = "[vcat]"
+	}
+	audioOut, audioCount := "", 0
+	if hasAudio {
+		audioOut, audioCount = "[a]", 1
+	}
+	fmt.Fprintf(&filter, "%sconcat=n=%d:v=1:a=%d%s%s",
+		concatInputs.String(), len(opts.Sections), audioCount, videoOut, audioOut)
+	if cropFilter != "" {
+		fmt.Fprintf(&filter, ";[vcat]%s[v]", cropFilter)
+	}
+
+	args := []string{"-y", "-i", opts.Input, "-filter_complex", filter.String(), "-map", "[v]"}
+	if hasAudio {
+		args = append(args, "-map", "[a]")
+	}
+	args = append(args, "-progress", "pipe:2", output)
+
+	cmd := exec.Command("ffmpeg", args...)
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return "", fmt.Errorf("failed to get stderr pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("failed to start ffmpeg: %w", err)
+	}
+
+	totalMicros := float64(total.Microseconds())
+	scanner := bufio.NewScanner(stderr)
+	for scanner.Scan() {
+		timeStr, ok := strings.CutPrefix(scanner.Text(), "out_time_us=")
+		if !ok {
+			continue
+		}
+		if micros, err := strconv.ParseFloat(timeStr, 64); err == nil && totalMicros > 0 {
+			select {
+			case progress <- min(micros/totalMicros, 1.0):
+			default:
+			}
+		}
+	}
+
+	if err := cmd.Wait(); err != nil {
 		return "", fmt.Errorf("concat failed: %w", err)
 	}
 
-	cleanupFiles(tempFiles)
 	progress <- 1.0
 	return output, nil
+}
+
+func hasAudioStream(path string) (bool, error) {
+	out, err := exec.Command("ffprobe", "-v", "error",
+		"-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path).Output()
+	if err != nil {
+		return false, fmt.Errorf("ffprobe failed: %w", err)
+	}
+	return strings.TrimSpace(string(out)) != "", nil
 }
 
 func outputBaseAndExt(input, output string) (base, ext string) {
@@ -188,12 +199,6 @@ func outputBaseAndExt(input, output string) (base, ext string) {
 		base = strings.TrimSuffix(filepath.Base(input), ext) + "_trimmed"
 	}
 	return base, ext
-}
-
-func cleanupFiles(paths []string) {
-	for _, p := range paths {
-		os.Remove(p)
-	}
 }
 
 type AspectRatio int
