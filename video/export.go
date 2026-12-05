@@ -29,7 +29,6 @@ type MultiExportOptions struct {
 	Height      int
 }
 
-// ExportSeparate exports each section as a numbered individual file.
 func ExportSeparate(ctx context.Context, opts MultiExportOptions, progress chan<- float64) ([]string, error) {
 	defer close(progress)
 
@@ -71,7 +70,7 @@ func ExportSeparate(ctx context.Context, opts MultiExportOptions, progress chan<
 			Height:      opts.Height,
 		}
 		out, err := ExportWithProgress(ctx, singleOpts, sectionProgress)
-		<-done // wait for goroutine to finish forwarding before continuing
+		<-done // the forwarder must not send after the deferred close(progress)
 		if err != nil {
 			return outputs, fmt.Errorf("section %d: %w", i+1, err)
 		}
@@ -219,16 +218,16 @@ type AspectRatio int
 
 const (
 	AspectOriginal AspectRatio = iota
-	Aspect16x9                 // Landscape
-	Aspect9x16                 // Portrait/Mobile
-	Aspect1x1                  // Square
-	Aspect4x5                  // Instagram Portrait
+	Aspect16x9
+	Aspect9x16
+	Aspect1x1
+	Aspect4x5
 )
 
 var AspectRatioOptions = []struct {
 	Ratio AspectRatio
 	Label string
-	W, H  int // ratio components (0,0 means original)
+	W, H  int // 0,0 means original
 }{
 	{AspectOriginal, "Original", 0, 0},
 	{Aspect16x9, "16:9", 16, 9},
@@ -268,11 +267,21 @@ func BuildFFmpegCommand(opts ExportOptions) string {
 			args = append(args, reencodeArgs...)
 		}
 	} else {
-		args = append(args, "-c", "copy")
+		args = append(args, copyArgs(opts.Input, output)...)
 	}
 
 	args = append(args, filepath.Base(output))
 	return strings.Join(args, " ")
+}
+
+// Another container may reject the source's subtitle or attachment codecs, and
+// data streams often fail to mux even into their own container.
+func copyArgs(input, output string) []string {
+	outExt := filepath.Ext(output)
+	if outExt == "" || strings.EqualFold(outExt, filepath.Ext(input)) {
+		return []string{"-map", "0", "-map", "-0:d", "-c", "copy"}
+	}
+	return []string{"-c", "copy"}
 }
 
 func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<- float64) (string, error) {
@@ -309,7 +318,7 @@ func ExportWithProgress(ctx context.Context, opts ExportOptions, progress chan<-
 			args = append(args, reencodeArgs...)
 		}
 	} else {
-		args = append(args, "-c", "copy")
+		args = append(args, copyArgs(opts.Input, output)...)
 	}
 
 	args = append(args, output)
