@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"os"
 	"os/exec"
 	"testing"
 )
@@ -62,6 +63,35 @@ func TestParseChafaVersion(t *testing.T) {
 			major, minor, ok := parseChafaVersion([]byte(tt.output))
 			if major != tt.major || minor != tt.minor || ok != tt.ok {
 				t.Errorf("got (%d, %d, %t), want (%d, %d, %t)", major, minor, ok, tt.major, tt.minor, tt.ok)
+			}
+		})
+	}
+}
+
+func TestChafaColors(t *testing.T) {
+	tests := []struct {
+		name                         string
+		noColor                      bool
+		termProgram, colorTerm, want string
+	}{
+		{"ghostty truecolor", false, "ghostty", "truecolor", "full"},
+		{"unknown terminal", false, "", "", "full"},
+		{"apple terminal pre-26", false, "Apple_Terminal", "", "256"},
+		{"apple terminal 26+", false, "Apple_Terminal", "truecolor", "full"},
+		{"apple terminal 24bit", false, "Apple_Terminal", "24bit", "full"},
+		{"no color wins", true, "Apple_Terminal", "truecolor", "2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", "1")
+			if !tt.noColor {
+				os.Unsetenv("NO_COLOR")
+			}
+			t.Setenv("TERM_PROGRAM", tt.termProgram)
+			t.Setenv("COLORTERM", tt.colorTerm)
+			if got := chafaColors(); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
 	}

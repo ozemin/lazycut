@@ -24,15 +24,10 @@ func renderChafa(ctx context.Context, pixels []byte, pixW, pixH, termW, termH in
 		return "", err
 	}
 
-	colors := "full"
-	if _, ok := os.LookupEnv("NO_COLOR"); ok {
-		colors = "2"
-	}
-
 	args := []string{
 		"--size", fmt.Sprintf("%dx%d", termW, termH),
 		"--symbols", "block+border+space",
-		"--colors", colors,
+		"--colors", chafaColors(),
 		"--color-space", "din99d",
 		"--dither", "ordered",
 		"--color-extractor", "median",
@@ -58,6 +53,21 @@ func renderChafa(ctx context.Context, pixels []byte, pixW, pixH, termW, termH in
 		return "", fmt.Errorf("chafa: %w", err)
 	}
 	return string(out), nil
+}
+
+func chafaColors() string {
+	if _, ok := os.LookupEnv("NO_COLOR"); ok {
+		return "2"
+	}
+	// Terminal.app before macOS 26 misparses 24-bit SGR into blink/reverse/hidden; macOS 26+ sets COLORTERM=truecolor.
+	if os.Getenv("TERM_PROGRAM") == "Apple_Terminal" {
+		switch strings.ToLower(os.Getenv("COLORTERM")) {
+		case "truecolor", "24bit":
+		default:
+			return "256"
+		}
+	}
+	return "full"
 }
 
 func encodeFrame(pixels []byte, pixW, pixH int) ([]byte, error) {
