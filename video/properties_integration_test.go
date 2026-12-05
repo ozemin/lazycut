@@ -4,6 +4,7 @@ package video
 
 import (
 	"context"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -59,5 +60,46 @@ func TestDurationIsTheVideoStreamsWhenAudioRunsLonger(t *testing.T) {
 	}
 	if props.Duration != 5*time.Second {
 		t.Fatalf("duration = %v, want the video's 5s", props.Duration)
+	}
+}
+
+func ffmpegSynth(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), name)
+	full := append([]string{"-y", "-v", "error"}, args...)
+	if b, err := exec.Command("ffmpeg", append(full, out)...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v\n%s", err, b)
+	}
+	return out
+}
+
+func TestCoverArtIsNotAVideoStream(t *testing.T) {
+	cover := ffmpegSynth(t, "cover.png", "-f", "lavfi", "-i", "testsrc2=size=300x300", "-frames:v", "1")
+	path := ffmpegSynth(t, "song.m4a",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-i", cover, "-t", "2",
+		"-map", "0", "-map", "1", "-c:a", "aac", "-c:v", "png", "-disposition:v", "attached_pic")
+
+	props, err := GetVideoProperties(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if props.Width != 0 || props.Height != 0 || props.FPS != 0 {
+		t.Fatalf("got %dx%d @ %v fps from cover art, want no video stream", props.Width, props.Height, props.FPS)
+	}
+}
+
+func TestVariableFrameRateReportsAverageFPS(t *testing.T) {
+	// 60 fps for 2s, then every 6th frame (10 fps): 120 + 20 = 140 frames.
+	path := ffmpegSynth(t, "vfr.mp4",
+		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=60,select='lt(t,2)+not(mod(n,6))'", "-t", "4",
+		"-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast")
+
+	props, err := GetVideoProperties(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 140 / props.Duration.Seconds()
+	if math.Abs(props.FPS-want) > 0.5 {
+		t.Fatalf("FPS = %.2f, want the average %.2f", props.FPS, want)
 	}
 }

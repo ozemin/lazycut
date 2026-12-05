@@ -28,6 +28,7 @@ type ffprobeOutput struct {
 		Height       int    `json:"height"`
 		CodecName    string `json:"codec_name"`
 		RFrameRate   string `json:"r_frame_rate"`
+		AvgFrameRate string `json:"avg_frame_rate"`
 		Duration     string `json:"duration"`
 		SideDataList []struct {
 			Rotation float64 `json:"rotation"`
@@ -48,8 +49,9 @@ func parseSeconds(s string) time.Duration {
 func GetVideoProperties(path string) (*VideoProperties, error) {
 	cmd := exec.Command("ffprobe",
 		"-v", "error",
+		"-select_streams", "V:0",
 		"-show_entries", "format=duration,size,bit_rate",
-		"-show_entries", "stream=width,height,codec_name,r_frame_rate,duration:stream_side_data=rotation",
+		"-show_entries", "stream=width,height,codec_name,r_frame_rate,avg_frame_rate,duration:stream_side_data=rotation",
 		"-of", "json",
 		path,
 	)
@@ -75,7 +77,10 @@ func GetVideoProperties(path string) (*VideoProperties, error) {
 			props.Width = stream.Width
 			props.Height = stream.Height
 			props.Codec = stream.CodecName
-			props.FPS = parseFrameRate(stream.RFrameRate)
+			props.FPS = parseFrameRate(stream.AvgFrameRate)
+			if props.FPS == 0 {
+				props.FPS = parseFrameRate(stream.RFrameRate)
+			}
 			videoDuration = parseSeconds(stream.Duration)
 			for _, sd := range stream.SideDataList {
 				if int(math.Abs(sd.Rotation))%180 == 90 {
