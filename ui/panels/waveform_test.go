@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+
 	"github.com/ozemin/lazycut/video"
 )
 
@@ -24,7 +27,7 @@ func TestWaveformLinesStates(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			l1, l2 := waveformLines(tt.peaks, tt.state, 2, 1)
+			l1, l2 := waveformLines(tt.peaks, tt.state, 2, 1, make([]bool, 2))
 			l1, l2 = sgr.ReplaceAllString(l1, ""), sgr.ReplaceAllString(l2, "")
 			if !strings.Contains(l1, tt.line1) {
 				t.Errorf("line1 = %q, want it to contain %q", l1, tt.line1)
@@ -61,5 +64,24 @@ func TestWaveformRows(t *testing.T) {
 					tt.peaks, tt.width, string(top), string(bottom), tt.top, tt.bottom)
 			}
 		})
+	}
+}
+
+func TestWaveformLinesSelectionColors(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+
+	peaks := []float32{1, 1, 1, 1, 1, 1, 1, 1}
+	selected := []bool{false, true, true, false}
+	top, _ := waveformLines(peaks, video.WaveformReady, 4, 2, selected)
+
+	var got []string
+	for _, m := range regexp.MustCompile("\x1b\\[38;5;(\\d+)m([^\x1b]*)").FindAllStringSubmatch(top, -1) {
+		got = append(got, m[1]+":"+m[2])
+	}
+	want := []string{"75:⣿", "220:⣿", "136:⣿", "240:⣿"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("segments = %v, want %v", got, want)
 	}
 }
