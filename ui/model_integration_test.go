@@ -76,6 +76,28 @@ func TestExportModalKeysCancelExport(t *testing.T) {
 	}
 }
 
+func TestOpeningExportModalPausesPlayback(t *testing.T) {
+	path := synth(t, "v.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast")
+	player, err := video.NewPlayer(path, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer player.Close()
+	player.ToggleMute()
+	player.SetSize(80, 24)
+	player.AddSection(0, time.Second)
+	if err := player.Play(); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewModel(player)
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+
+	if player.IsPlaying() {
+		t.Error("playback continued behind the export modal")
+	}
+}
+
 func TestPreviewStopsOnSectionOut(t *testing.T) {
 	path := synth(t, "v.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast")
 	player, err := video.NewPlayer(path, 24)
