@@ -2,6 +2,7 @@ package panels
 
 import (
 	"math"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -16,10 +17,14 @@ const silenceFloor = 0.01
 var (
 	waveformPlayedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
 	waveformDimStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+
+	waveformSelectedPlayedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
+	waveformSelectedDimStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("136"))
 )
 
 // The two-space indent lines the waveform up with the cells inside the progress bar's " [".
-func waveformLines(peaks []float32, state video.WaveformState, barWidth, cursor int) (string, string) {
+// selected must have barWidth entries.
+func waveformLines(peaks []float32, state video.WaveformState, barWidth, cursor int, selected []bool) (string, string) {
 	switch state {
 	case video.WaveformLoading:
 		return "  " + waveformDimStyle.Render("analyzing audio…"), ""
@@ -29,8 +34,28 @@ func waveformLines(peaks []float32, state video.WaveformState, barWidth, cursor 
 
 	top, bottom := waveformRows(peaks, barWidth)
 	cursor = min(max(cursor, 0), barWidth)
+	styles := [4]lipgloss.Style{waveformDimStyle, waveformPlayedStyle, waveformSelectedDimStyle, waveformSelectedPlayedStyle}
+	styleIndex := func(i int) int {
+		idx := 0
+		if i < cursor {
+			idx |= 1
+		}
+		if selected[i] {
+			idx |= 2
+		}
+		return idx
+	}
 	colorize := func(row []rune) string {
-		return "  " + waveformPlayedStyle.Render(string(row[:cursor])) + waveformDimStyle.Render(string(row[cursor:]))
+		var b strings.Builder
+		b.WriteString("  ")
+		start := 0
+		for i := 1; i <= len(row); i++ {
+			if i == len(row) || styleIndex(i) != styleIndex(start) {
+				b.WriteString(styles[styleIndex(start)].Render(string(row[start:i])))
+				start = i
+			}
+		}
+		return b.String()
 	}
 	return colorize(top), colorize(bottom)
 }

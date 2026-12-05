@@ -55,7 +55,7 @@ func (t *Timeline) Render(width, height int) string {
 		cursor = int(float64(pos) / float64(dur) * float64(barWidth))
 	}
 	peaks, waveState := t.player.Waveform()
-	waveTop, waveBottom := waveformLines(peaks, waveState, barWidth, cursor)
+	waveTop, waveBottom := waveformLines(peaks, waveState, barWidth, cursor, t.selectedCells(barWidth, dur, trim))
 
 	line1 := fmt.Sprintf(" %s %s / %s  %s", playIcon, formatDuration(pos, fps), formatDuration(dur, fps), muteIcon)
 	line2 := " " + t.markerLine(barWidth, dur, trim)
@@ -69,6 +69,28 @@ func (t *Timeline) Render(width, height int) string {
 		Width(width).
 		Height(height).
 		Render(content)
+}
+
+// Matches the cells progressBar fills with ▓.
+func (t *Timeline) selectedCells(barWidth int, dur time.Duration, trim *video.TrimState) []bool {
+	selected := make([]bool, barWidth)
+	if dur <= 0 {
+		return selected
+	}
+	mark := func(in, out time.Duration) {
+		si := int(float64(in) / float64(dur) * float64(barWidth))
+		so := min(int(float64(out)/float64(dur)*float64(barWidth)), barWidth-1)
+		for i := si; i <= so; i++ {
+			selected[i] = true
+		}
+	}
+	for _, sec := range t.player.Sections {
+		mark(sec.In, sec.Out)
+	}
+	if trim.InPoint != nil && trim.OutPoint != nil {
+		mark(*trim.InPoint, *trim.OutPoint)
+	}
+	return selected
 }
 
 func (t *Timeline) progressBar(barWidth int, pos, dur time.Duration, trim *video.TrimState) string {
