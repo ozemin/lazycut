@@ -293,6 +293,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "enter":
 			if len(m.player.Sections) > 0 {
+				m.player.Pause()
 				m.showExportModal = true
 				m.exportFilename = ""
 				m.exportAspectRatio = 0
