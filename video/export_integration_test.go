@@ -177,10 +177,11 @@ func TestStreamCopyKeepsEveryAudioAndSubtitleTrack(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ExportWithProgress: %v", err)
 			}
-			if got := len(strings.Fields(ffprobeValue(t, out, "a", "stream=index"))); got != tc.wantAudio {
+			types := ffprobeValue(t, out, "", "stream=codec_type")
+			if got := strings.Count(types, "audio"); got != tc.wantAudio {
 				t.Errorf("audio tracks = %d, want %d", got, tc.wantAudio)
 			}
-			if got := len(strings.Fields(ffprobeValue(t, out, "s", "stream=index"))); got != tc.wantSubs {
+			if got := strings.Count(types, "subtitle"); got != tc.wantSubs {
 				t.Errorf("subtitle tracks = %d, want %d", got, tc.wantSubs)
 			}
 		})
