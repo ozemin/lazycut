@@ -146,6 +146,47 @@ func TestExportCancelRemovesPartialOutput(t *testing.T) {
 	}
 }
 
+func TestStreamCopyKeepsEveryAudioAndSubtitleTrack(t *testing.T) {
+	srt := filepath.Join(t.TempDir(), "sub.srt")
+	if err := os.WriteFile(srt, []byte("1\n00:00:00,000 --> 00:00:04,000\nhello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := ffmpegSynth(t, "multi.mkv",
+		"-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30",
+		"-f", "lavfi", "-i", "sine=frequency=440",
+		"-f", "lavfi", "-i", "sine=frequency=880",
+		"-i", srt, "-i", srt, "-t", "4",
+		"-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4",
+		"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", "srt")
+
+	tests := []struct {
+		output              string
+		wantAudio, wantSubs int
+	}{
+		{"out.mkv", 2, 2},
+		{"out.mp4", 1, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.output, func(t *testing.T) {
+			out, err := ExportWithProgress(context.Background(), ExportOptions{
+				Input:    src,
+				Output:   filepath.Join(t.TempDir(), tc.output),
+				InPoint:  time.Second,
+				OutPoint: 3 * time.Second,
+			}, make(chan float64, 1000))
+			if err != nil {
+				t.Fatalf("ExportWithProgress: %v", err)
+			}
+			if got := len(strings.Fields(ffprobeValue(t, out, "a", "stream=index"))); got != tc.wantAudio {
+				t.Errorf("audio tracks = %d, want %d", got, tc.wantAudio)
+			}
+			if got := len(strings.Fields(ffprobeValue(t, out, "s", "stream=index"))); got != tc.wantSubs {
+				t.Errorf("subtitle tracks = %d, want %d", got, tc.wantSubs)
+			}
+		})
+	}
+}
+
 func TestReencodedExportsPlayInQuickTime(t *testing.T) {
 	hdr := filepath.Join(t.TempDir(), "hdr.mov")
 	if out, err := exec.Command("ffmpeg", "-y", "-v", "error",
